@@ -189,6 +189,10 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     private static final String ATTRIBUTE_CORRECTING_MESSAGE = "correcting_message";
     // timestamp of the newest reaction-to-our-message the user has already been shown
     private static final String ATTRIBUTE_LAST_SEEN_REACTION = "last_seen_reaction";
+    // identities (reactor + emojis + target) of reactions already acknowledged, so a re-delivered
+    // copy of the same reaction is not surfaced a second time
+    private static final String ATTRIBUTE_SEEN_REACTIONS = "seen_reactions";
+    private static final int MAX_STORED_SEEN_REACTIONS = 200;
     protected final ArrayList<Message> messages = new ArrayList<>();
     public AtomicBoolean messagesLoaded = new AtomicBoolean(true);
     protected Account account = null;
@@ -987,17 +991,75 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     }
 
     /**
+     * Identity of one reaction (reactor + target + emojis + wire id), independent of when the
+     * carrier was received. A MAM re-sync or a server re-delivery repeats the same stanza (same
+     * XEP-0359 origin-id / stanza-id) but as a brand-new row with a fresh local timestamp, so a
+     * timestamp-only "seen" marker would surface it again. A genuinely new reaction carries a new
+     * wire id and is still reported.
+     */
+    private String reactionIdentity(final Message carrier) {
+        final String targetId = carrier.getReactionTargetId();
+        if (targetId == null) return null;
+        final List<String> emojis = new ArrayList<>(carrier.getReactionEmojis());
+        Collections.sort(emojis);
+        final String wireId = carrier.getRemoteMsgId() != null
+                ? carrier.getRemoteMsgId()
+                : (carrier.getServerMsgId() != null ? carrier.getServerMsgId() : "");
+        return reactionReactorKey(carrier) + "\u0000" + targetId + "\u0000"
+                + String.join("", emojis) + "\u0000" + wireId;
+    }
+
+    /** Reactions the user has already been shown, keyed by identity (see reactionIdentity). */
+    private Set<String> getSeenReactions() {
+        final Set<String> seen = new HashSet<>();
+        final String stored = getAttribute(ATTRIBUTE_SEEN_REACTIONS);
+        if (stored == null || stored.isEmpty()) {
+            return seen;
+        }
+        try {
+            final JSONArray array = new JSONArray(stored);
+            for (int i = 0; i < array.length(); ++i) {
+                seen.add(array.getString(i));
+            }
+        } catch (final JSONException e) {
+            // malformed attribute: treat as empty rather than losing the conversation
+        }
+        return seen;
+    }
+
+    /** True when this exact reaction was already acknowledged and must not be surfaced again. */
+    private boolean isReactionAlreadySeen(final Message carrier, final Set<String> seen) {
+        final String identity = reactionIdentity(carrier);
+        return identity != null && seen.contains(identity);
+    }
+
+    private void storeSeenReactions(final List<String> identities) {
+        while (identities.size() > MAX_STORED_SEEN_REACTIONS) {
+            identities.remove(0);
+        }
+        final JSONArray array = new JSONArray();
+        for (final String value : identities) {
+            array.put(value);
+        }
+        setAttribute(ATTRIBUTE_SEEN_REACTIONS, array.toString());
+    }
+
+    /**
      * The newest incoming reaction to one of our own messages that the user has not acknowledged
      * yet, or null. Drives the floating "heart" jump-to-reaction button in the chat.
      */
     public Message getUnseenReactionToOwnMessage() {
         final long lastSeen = getLongAttribute(ATTRIBUTE_LAST_SEEN_REACTION, 0);
+        final Set<String> seen = getSeenReactions();
         Message newest = null;
         synchronized (this.messages) {
             for (final Message carrier : this.messages) {
                 if (!carrier.isReaction()) continue;
                 if (carrier.getStatus() > Message.STATUS_RECEIVED) continue; // only reactions from others
                 if (carrier.getReactionEmojis().isEmpty()) continue;
+                // A re-delivered copy of an already acknowledged reaction stays silent, even though
+                // its carrier row and timestamp are new.
+                if (isReactionAlreadySeen(carrier, seen)) continue;
                 if (carrier.getTimeSent() <= lastSeen) continue;
                 final String targetId = carrier.getReactionTargetId();
                 if (targetId == null) continue;
@@ -1026,6 +1088,8 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
      */
     public boolean markReactionsSeen() {
         long newest = 0;
+        final Set<String> seen = getSeenReactions();
+        final List<String> newlySeen = new ArrayList<>();
         synchronized (this.messages) {
             for (final Message carrier : this.messages) {
                 if (!carrier.isReaction() || carrier.getStatus() > Message.STATUS_RECEIVED) continue;
@@ -1034,17 +1098,30 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
                 if (targetId == null) continue;
                 final Message target = findMessageWithRemoteIdAndCounterpart(targetId, null);
                 if (target == null || target.getStatus() <= Message.STATUS_RECEIVED) continue;
+                // A reaction whose target we can no longer resolve as ours (e.g. deleted) must not
+                // hide a pending one: only identities that actually count as "ours" are recorded.
+                final String identity = reactionIdentity(carrier);
+                if (identity != null && !seen.contains(identity)) {
+                    newlySeen.add(identity);
+                }
                 if (carrier.getTimeSent() > newest) {
                     newest = carrier.getTimeSent();
                 }
             }
         }
-        final long lastSeen = getLongAttribute(ATTRIBUTE_LAST_SEEN_REACTION, 0);
-        if (newest <= lastSeen) {
-            return false;
+        boolean changed = false;
+        if (!newlySeen.isEmpty()) {
+            final List<String> identities = new ArrayList<>(seen);
+            identities.addAll(newlySeen);
+            storeSeenReactions(identities);
+            changed = true;
         }
-        setAttribute(ATTRIBUTE_LAST_SEEN_REACTION, newest);
-        return true;
+        final long lastSeen = getLongAttribute(ATTRIBUTE_LAST_SEEN_REACTION, 0);
+        if (newest > lastSeen) {
+            setAttribute(ATTRIBUTE_LAST_SEEN_REACTION, newest);
+            changed = true;
+        }
+        return changed;
     }
 
 
