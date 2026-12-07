@@ -52,21 +52,6 @@
                         android:textAppearance="@style/TextAppearance.Conversations.Title"
                         tools:text="!dev_mod" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:background="@drawable/rounded_tag"
-                        android:paddingStart="12dp"
-                        android:paddingTop="3dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="3dp"
-                        android:text="@string/group_badge"
-                        android:textAllCaps="true"
-                        android:textColor="?attr/colorAccent"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
                     <!-- Hidden IDs kept for data binding -->
                     <TextView
                         android:id="@+id/jid"
