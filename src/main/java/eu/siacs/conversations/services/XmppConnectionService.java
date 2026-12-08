@@ -3243,9 +3243,9 @@ public class XmppConnectionService extends Service {
                     + uuid
                     + " (stanzaId=" + message.getServerMsgId() + ")");
         }
+        // markRead() already notifies the UI when it actually changed something; calling the
+        // update again here doubled the refreshes for every applied display-state cursor.
         markRead(conversation, uuid, isDismissNotification);
-        updateConversationUi();
-        updateUnreadCountBadge();
     }
 
     private static boolean isDismissNotification(final Message message) {
@@ -7047,9 +7047,13 @@ public class XmppConnectionService extends Service {
                 }
             };
             mDatabaseWriterExecutor.execute(runnable);
+            // Only a real read-state change needs a UI update. Refreshing unconditionally made
+            // the fragment repost its read event, which called back into markRead with nothing
+            // left to mark and refreshed again: an endless UI <-> service loop that rebound the
+            // whole message list several times per second.
+            updateConversationUi();
+            updateUnreadCountBadge();
         }
-        updateConversationUi();
-        updateUnreadCountBadge();
         return readMessages;
     }
 
