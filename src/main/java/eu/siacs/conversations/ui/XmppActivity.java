@@ -179,12 +179,9 @@ public abstract class XmppActivity extends ActionBarActivity {
         }
     };
     private DisplayMetrics metrics;
-    private long mLastUiRefresh = 0;
+    private volatile long mLastUiRefresh = 0;
     private Handler mRefreshUiHandler = new Handler();
-    private Runnable mRefreshUiRunnable = () -> {
-        mLastUiRefresh = SystemClock.elapsedRealtime();
-        refreshUiReal();
-    };
+    private Runnable mRefreshUiRunnable = this::refreshUiReal;
     private UiCallback<Conversation> adhocCallback = new UiCallback<Conversation>() {
         @Override
         public void success(final Conversation conversation) {
@@ -259,14 +256,20 @@ public abstract class XmppActivity extends ActionBarActivity {
     }
 
     public final void refreshUi() {
-        final long diff = SystemClock.elapsedRealtime() - mLastUiRefresh;
+        // The throttle has to be advanced when the refresh is *scheduled*, not when the runnable
+        // finally runs. The UI thread can be busy for a long time (e.g. while the message list is
+        // being laid out); if the timestamp is only updated inside the runnable, every stanza
+        // arriving in the meantime sees a stale value, posts another immediate refresh and the
+        // queue turns into a full UI refresh per incoming presence/message.
+        final long now = SystemClock.elapsedRealtime();
+        final long diff = now - mLastUiRefresh;
+        mRefreshUiHandler.removeCallbacks(mRefreshUiRunnable);
         if (diff > Config.REFRESH_UI_INTERVAL) {
-            mRefreshUiHandler.removeCallbacks(mRefreshUiRunnable);
+            mLastUiRefresh = now;
             runOnUiThread(mRefreshUiRunnable);
         } else {
-            final long next = Config.REFRESH_UI_INTERVAL - diff;
-            mRefreshUiHandler.removeCallbacks(mRefreshUiRunnable);
-            mRefreshUiHandler.postDelayed(mRefreshUiRunnable, next);
+            mLastUiRefresh = now;
+            mRefreshUiHandler.postDelayed(mRefreshUiRunnable, Config.REFRESH_UI_INTERVAL - diff);
         }
     }
 
