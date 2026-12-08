@@ -75,7 +75,6 @@ import eu.siacs.conversations.utils.MenuDoubleTabUtil;
 import eu.siacs.conversations.utils.StringUtils;
 import eu.siacs.conversations.utils.StylingHelper;
 import eu.siacs.conversations.utils.TimeFrameUtils;
-import eu.siacs.conversations.utils.XmppUri;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.XmppConnection;
 import eu.siacs.conversations.xml.Namespace;
@@ -450,9 +449,6 @@ public class ConferenceDetailsActivity extends XmppActivity implements OnConvers
                 }
                 invalidateOptionsMenu();
                 break;
-            case R.id.action_share_http:
-                shareLink(true);
-                break;
             case R.id.action_share_uri:
                 shareLink(false);
                 break;
@@ -612,15 +608,11 @@ public class ConferenceDetailsActivity extends XmppActivity implements OnConvers
 
     @Override
     protected String getShareableUri(boolean http) {
-        if (mConversation != null) {
-            if (http) {
-                return "https://monocles.chat/chat/" + XmppUri.lameUrlEncode(mConversation.getJid().asBareJid().toEscapedString());
-            } else {
-                return "xmpp:" + Uri.encode(mConversation.getJid().asBareJid().toEscapedString(), "@/+") + "?join";
-            }
-        } else {
-            return null;
-        }
+        // Rooms have no server-side landing page; share the plain join URI.
+        return mConversation == null
+                ? null
+                : "xmpp:" + Uri.encode(
+                        mConversation.getJid().asBareJid().toEscapedString(), "@/+") + "?join";
     }
 
     @Override

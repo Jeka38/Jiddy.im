@@ -2,6 +2,7 @@ package eu.siacs.conversations.ui;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -32,6 +33,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.databinding.DataBindingUtil;
 import androidx.fragment.app.DialogFragment;
 
+import com.google.android.material.textfield.TextInputLayout;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -47,6 +50,7 @@ import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.adapter.KnownHostsAdapter;
 import eu.siacs.conversations.ui.interfaces.OnBackendConnected;
 import eu.siacs.conversations.ui.util.DelayedHintHelper;
+import eu.siacs.conversations.ui.util.QrCodeScan;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.utils.PhoneNumberUtilWrapper;
 
@@ -68,6 +72,11 @@ public class EnterJidDialog extends DialogFragment implements OnBackendConnected
     private static final String ACCOUNTS_LIST_KEY = "activated_accounts_list";
     private static final String SANITY_CHECK_JID = "sanity_check_jid";
     private static final String SHOW_BOOKMARK_CHECKBOX = "show_bookmark_checkbox";
+
+    // request codes local to this dialog so that the scan result does not need to be relayed
+    // through the hosting activity
+    private static final int REQUEST_SCAN_JID = 0x0a11;
+    private static final int REQUEST_SCAN_JID_PERMISSION = 0x0a12;
 
 
     private KnownHostsAdapter knownHostsAdapter;
@@ -137,6 +146,7 @@ public class EnterJidDialog extends DialogFragment implements OnBackendConnected
         this.knownHostsAdapter = new KnownHostsAdapter(getActivity(), R.layout.simple_list_item);
         binding.jid.setAdapter(this.knownHostsAdapter);
         binding.jid.addTextChangedListener(this);
+        binding.jidLayout.setEndIconOnClickListener(v -> scanQrCode());
         String prefilledJid = getArguments().getString(PREFILLED_JID_KEY);
         if (prefilledJid != null) {
             binding.jid.append(prefilledJid);
@@ -145,6 +155,7 @@ public class EnterJidDialog extends DialogFragment implements OnBackendConnected
                 binding.jid.setFocusableInTouchMode(false);
                 binding.jid.setClickable(false);
                 binding.jid.setCursorVisible(false);
+                binding.jidLayout.setEndIconMode(TextInputLayout.END_ICON_NONE);
             }
         }
         sanityCheckJid = SanityCheck.values()[getArguments().getInt(SANITY_CHECK_JID, SanityCheck.NO.ordinal())];
@@ -327,6 +338,47 @@ public class EnterJidDialog extends DialogFragment implements OnBackendConnected
         this.mListener = listener;
     }
 
+    /**
+     * Starts the QR code scanner so that a JID (for example from a contact's QR code) can be
+     * inserted into the input field instead of being typed by hand.
+     */
+    private void scanQrCode() {
+        QrCodeScan.scan(this, REQUEST_SCAN_JID, REQUEST_SCAN_JID_PERMISSION);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            final int requestCode,
+            @NonNull final String[] permissions,
+            @NonNull final int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_SCAN_JID_PERMISSION) {
+            QrCodeScan.onRequestPermissionsResult(
+                    this, REQUEST_SCAN_JID, REQUEST_SCAN_JID_PERMISSION, grantResults);
+        }
+    }
+
+    @Override
+    public void onActivityResult(final int requestCode, final int resultCode, final Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SCAN_JID) {
+            return;
+        }
+        final String scanned = QrCodeScan.scannedText(data);
+        if (scanned == null || binding == null) {
+            return;
+        }
+        final Jid jid = QrCodeScan.parseJid(scanned);
+        if (jid == null) {
+            binding.jidLayout.setError(getString(R.string.invalid_jid));
+            return;
+        }
+        issuedWarning = false;
+        binding.jidLayout.setError(null);
+        binding.jid.setText(jid.asBareJid().toString());
+        binding.jid.setSelection(binding.jid.getText().length());
+    }
+
     @Override
     public void onBackendConnected() {
         refreshKnownHosts();
@@ -468,6 +520,8 @@ public class EnterJidDialog extends DialogFragment implements OnBackendConnected
         public void setSelected(int i) {
             int old = this.selected;
             this.selected = i;
+            // the QR code always carries a JID, so the scanner makes no sense for gateways
+            binding.jidLayout.setEndIconVisible(i == 0);
 
             if(i == 0) {
                 binding.jid.setThreshold(1);

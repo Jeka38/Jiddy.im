@@ -94,9 +94,4 @@ public class EasyOnboardingInvite implements Parcelable {
     public String getDomain() {
         return domain;
     }
-
-    public interface OnInviteRequested {
-        void inviteRequested(EasyOnboardingInvite invite);
-        void inviteRequestFailed(String message);
-    }
 }

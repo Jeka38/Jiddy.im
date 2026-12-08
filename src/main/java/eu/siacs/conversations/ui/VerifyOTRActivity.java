@@ -243,7 +243,7 @@ public class VerifyOTRActivity extends XmppActivity implements XmppConnectionSer
                 finish();
             }
         }*/
-        super.onActivityResult(requestCode, requestCode, intent);
+        super.onActivityResult(requestCode, resultCode, intent);
     }
 
     @Override

@@ -1007,7 +1007,7 @@ public class StartConversationActivity extends XmppActivity implements XmppConne
                 this.mPostponedActivityResult = new Pair<>(requestCode, intent);
             }
         }
-        super.onActivityResult(requestCode, requestCode, intent);
+        super.onActivityResult(requestCode, resultCode, intent);
     }
 
     @Override

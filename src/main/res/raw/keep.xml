@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Resources looked up by name at runtime, which neither lint nor the resource shrinker can see.
+
+  XEP-0050 command actions are resolved as "action_" + action-name in
+  Conversation.CommandSession.ActionsAdapter, so the matching strings must survive shrinking
+  and the unused-resource check.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@string/action_complete,@string/action_execute" />

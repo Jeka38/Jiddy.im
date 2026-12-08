@@ -39,6 +39,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/account_settings_jabber_id"
+            app:endIconContentDescription="@string/scan_qr_code"
+            app:endIconDrawable="?attr/icon_scan_qr_code"
+            app:endIconMode="custom"
             app:errorTextAppearance="@style/TextAppearance.Conversations.Design.Error"
             app:hintTextAppearance="@style/TextAppearance.Conversations.Design.Hint">
 
@@ -51,6 +54,7 @@ android:fontFamily="notosansregular"
                 android:imeOptions="actionDone|flagNoExtractUi"
                 android:inputType="textEmailAddress"
                 android:padding="16dp"
+                android:paddingEnd="48dp"
                 android:textColor="?attr/text_Color_Main" />
         </com.google.android.material.textfield.TextInputLayout>
 

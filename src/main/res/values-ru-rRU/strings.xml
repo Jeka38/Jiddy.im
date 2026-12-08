@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="InviteText">Здравствуйте!
-\n
-\nПользователь %s приглашает Вас в Jiddy. Просто перейдите по ссылке…</string>
     <string name="a_user">Пользователь</string>
     <string name="accept">Принять</string>
     <string name="action_muc_details">Участники</string>
     <string name="account_already_exists">Этот аккаунт уже существует</string>
-    <string name="account_already_setup">Этот аккаунт уже настроен</string>
     <string name="account_details">Детали аккаунта</string>
     <string name="account_image_description">Аватар</string>
     <string name="account_registrations_are_not_supported">Регистрация учетной записи не поддерживается</string>
@@ -75,7 +71,6 @@
     <string name="action_group_details">Детали конференции</string>
     <string name="action_open">Открыть</string>
     <string name="action_renew_certificate">Обновить сертификат</string>
-    <string name="action_secure">Защищенная беседа</string>
     <string name="action_settings">Настройки</string>
     <string name="action_take_photo">Сделать фото</string>
     <string name="action_take_video">Записать видео</string>
@@ -91,7 +86,6 @@
     <string name="add_phone_book_text">Хотите добавить %s в Вашу адресную книгу\?</string>
     <string name="add_to_contact_list">Добавить в контакты</string>
     <string name="join_conference">Присоединиться к конференции</string>
-    <string name="join_conference_name">Войти в %1$s</string>
     <string name="add_to_favorites">Закрепить</string>
     <string name="contacts_without_labels">Контакты без меток</string>
     <string name="admin">администратор</string>
@@ -115,7 +109,6 @@
     <string name="ask_for_presence_updates">Запрашивать обновления присутствия</string>
     <string name="ask_for_writeaccess">Обратитесь к администрации</string>
     <string name="ask_question">Задать вопрос</string>
-    <string name="attach">Прикрепить</string>
     <string name="attach_choose_picture">Выбрать изображение</string>
     <string name="attach_choose_video">Выбрать видео</string>
     <string name="attach_file">Прикрепить файл</string>
@@ -124,9 +117,6 @@
     <string name="audio_call">Аудио звонок</string>
     <string name="audios">аудио</string>
     <string name="audios_usage">Использование памяти аудио-файлами</string>
-    <string name="authenticate_with_certificate">Оставьте пустым для аутентификации с сертификатом</string>
-    <string name="autojoin_channel">Автоматически присоединяться к конференции</string>
-    <string name="autojoin_group_chat">Автоматически присоединяться к этой конференции</string>
     <string name="avatar_for_x">Аватар %s</string>
     <string name="avatar_has_been_published">Аватар был обновлен!</string>
     <string name="back">Назад</string>
@@ -155,7 +145,6 @@
     <string name="bookmarks">Конференции</string>
     <string name="cancel">Отменить</string>
     <string name="cancel_transmission">Закончить передачу</string>
-    <string name="cancel_update">Отменить обновление\?</string>
     <string name="cancelled">Отменен</string>
     <string name="captcha_hint">Введите текст с картинки выше</string>
     <string name="captcha_required">Требуется CAPTCHA</string>
@@ -164,7 +153,6 @@
     <string name="change_password">Изменить пароль</string>
     <string name="change_password_in_next_step">Вы можете изменить сгенерированный пароль на следующем шаге в соответствии с Вашими потребностями.</string>
     <string name="change_password_on_server">Изменить пароль на сервере</string>
-    <string name="changelog">Изменения</string>
     <string name="channel_already_exists">Конференция с таким именем уже существует</string>
     <string name="channel_bare_jid_example">room@conference.example.com</string>
     <string name="channel_details">Детали конференции</string>
@@ -205,7 +193,6 @@
     <string name="connected_accounts">%1$d из %2$d аккаунтов подключены</string>
     <string name="contact">Контакт</string>
     <string name="contact_added_you">Пользователь добавил вас в список контактов</string>
-    <string name="contact_already_exists">Контакт уже существует</string>
     <string name="contact_asks_for_presence_subscription">Контакт запрашивает подписку на присутствие</string>
     <string name="contact_blocked">Контакт заблокирован</string>
     <string name="contact_blocked_past_tense">Контакт заблокирован.</string>
@@ -245,10 +232,8 @@
 \n
 \n</string>
     <string name="contacts_have_read_up_to_this_point">%s прочитали до этого момента</string>
-    <string name="conversation_unencrypted_hint">Этот чат не зашифрован. Из соображений безопасности Вам следует включить шифрование, используя значок замка. Рекомендуемый способ шифрования - OMEMO.</string>
     <string name="copy_fingerprint">Копировать отпечаток</string>
     <string name="copy_jabber_id">Копировать JID</string>
-    <string name="copy_link">Копировать веб-адрес</string>
     <string name="copy_omemo_clipboard_description">Скопировать OMEMO-отпечаток в буфер обмена</string>
     <string name="copy_original_url">Копировать оригинальный URL</string>
     <string name="copy_to_clipboard">Копировать в буфер обмена</string>
@@ -261,9 +246,6 @@
     <string name="could_not_modify_conference_options">Невозможно изменить настройки конференции</string>
     <string name="could_not_switch_camera">Не удалось переключить камеру</string>
     <string name="could_not_verify_fingerprint">Невозможно проверить отпечаток</string>
-    <string name="crash_report_message">Отправляя трассировку стека, Вы помогаете разработке Jiddy
-\n<b>Предупреждение:</b> Ваша учетная запись XMPP будет использована для отправки трассировки стека разработчику.</string>
-    <string name="crash_report_title">Jiddy упал</string>
     <string name="create">Создать</string>
     <string name="create_account">Создать новую учетную запись</string>
     <string name="create_dialog_channel_name">Название конференции</string>
@@ -309,14 +291,12 @@
 \n<b>Предупреждение:</b> Это не затронет копии этого файла, которые сохранены на других устройствах или серверах.</string>
     <string name="delete_files_dialog">Удалить вложения</string>
     <string name="delete_files_dialog_msg">Вы действительно хотите удалить все %s\?</string>
-    <string name="delete_fingerprint">Удалить отпечаток</string>
     <string name="delete_from_server">Удалить с сервера</string>
     <string name="delete_message">Удалить сообщение</string>
     <string name="delete_message_dialog">Удаление сообщения</string>
     <string name="delete_message_dialog_msg">Вы уверены, что хотите удалить это сообщение\?
 \n
 \n<b>Предупреждение:</b>Не гарантируется, что это удалит копии этого сообщения, хранящиеся на других устройствах или серверах.</string>
-    <string name="delete_recording_dialog_message">Вы действительно хотите отменить и удалить свою запись\?</string>
     <string name="delete_selected_keys">Удалить выбранные ключи</string>
     <string name="delete_x_file">Удалить %s</string>
     <string name="delivery_failed_channel_name">Неудачные доставки</string>
@@ -351,7 +331,6 @@
     <string name="service_discovery_server_hint">Адрес сервера</string>
     <string name="open_chat">Открыть чат</string>
     <string name="copy_jid">Копировать JID</string>
-    <string name="browse_service">Просмотреть</string>
     <string name="register">Зарегистрироваться</string>
     <string name="commands">Команды</string>
     <string name="register_on_service">Регистрация на сервисе</string>
@@ -399,7 +378,6 @@
     <string name="download_failed_could_not_write_file">Загрузка прервана: невозможно записать файл</string>
     <string name="download_failed_file_not_found">Загрузка прервана: файл не найден</string>
     <string name="download_failed_server_not_found">Загрузка прервана: сервер не найден</string>
-    <string name="download_started">Загрузка начата</string>
     <string name="download_again_x_file">Скачать %s снова</string>
     <string name="download_x_file">Скачать %s</string>
     <string name="draft">Черновик:</string>
@@ -408,7 +386,6 @@
     <string name="edit">Изменить</string>
     <string name="edit_status_message_title">Редактировать статус</string>
     <string name="enable">Включить</string>
-    <string name="enable_message_encryption">Этот чат не зашифрован. Из соображений безопасности рекомендуется включить шифрование, предпочтительно OMEMO. Если что-то пойдет не так - вы можете отключить шифрование сообщений нажатием на значок замка.</string>
     <string name="encrypted_with_omemo">Зашифровано с помощью OMEMO</string>
     <string name="encrypted_with_openpgp">Зашифровано с помощью OpenPGP</string>
     <string name="encryption_choice_omemo">OMEMO</string>
@@ -420,13 +397,10 @@
     <string name="enter_your_name">Введите Ваше имя</string>
     <string name="enter_your_name_instructions">Введите ник, который будут видеть Ваши контакты.</string>
     <string name="error">Произошла ошибка</string>
-    <string name="error_channel_description">Эта категория уведомлений используется для отображения уведомления в случае возникновения проблем с подключением к учетной записи.</string>
-    <string name="error_channel_name">Проблемы с подключением</string>
     <string name="error_compressing_image">Ошибка конвертации изображения</string>
     <string name="error_fetching_omemo_key">Не удалось получить ключ OMEMO!</string>
     <string name="error_file_corrupt">Возможно, файл поврежден.</string>
     <string name="error_file_not_found">Файл не найден</string>
-    <string name="error_import_settings">При импорте настроек возникла ошибка.</string>
     <string name="error_io_exception">Общая ошибка. Возможно, у вас закончилось место на диске\?</string>
     <string name="error_message">Сообщение об ошибке</string>
     <string name="error_message_copied_to_clipboard">Сообщение об ошибке скопировано в буфер обмена</string>
@@ -454,7 +428,6 @@
     <string name="event">Событие</string>
     <string name="everyone_has_read_up_to_this_point">Все прочитали до этого момента</string>
     <string name="exit">Выход</string>
-    <string name="failed">Ошибка</string>
     <string name="failed_deliveries">Неудачные доставки</string>
     <string name="feature_not_implemented">Возможность пока недоступна</string>
     <string name="fetching_history_from_server">Запрос истории с сервера</string>
@@ -477,7 +450,6 @@
     <string name="finish">Завершить</string>
     <string name="foreground_service_channel_description">Эта категория уведомлений используется для отображения постоянного уведомления о том, что Jiddy запущен.</string>
     <string name="foreground_service_channel_name">Фоновая служба</string>
-    <string name="format_text">Отформатировать текст</string>
     <string name="gif">GIF</string>
     <string name="go_online_to_delete">Вы должны активировать и/или быть в сети для учетной записи, которую хотите удалить с сервера.</string>
     <string name="got_invitation_from" formatted="false">%s пригласил вас в чат %s.</string>
@@ -522,9 +494,6 @@
     <string name="improperly_formatted_provisioning">Неправильно отформатированный код инициализации</string>
     <string name="in_progress">В процессе</string>
     <string name="incoming_call">Входящий звонок</string>
-    <string name="incoming_call_duration" formatted="false">%s · входящий звонок · %s</string>
-    <string name="incoming_call_time">%s · входящий звонок</string>
-    <string name="incoming_calls_channel_name">Входящие звонки</string>
     <string name="install">Установка</string>
     <string name="install_from_unknown_sources_disabled">Отключена установка из неизвестных источников</string>
     <string name="install_from_unknown_sources_disabled_dialog">Ваше устройство не разрешает установку приложений из неизвестных источников. Это приведет к проблемам с обновлением приложения.
@@ -532,7 +501,6 @@
 \nСейчас вам будет предложено разрешить установку приложений из неизвестных источников.</string>
     <string name="install_openkeychain">Зашифрованное сообщение. Пожалуйста, установите OpenKeychain для расшифровки.</string>
     <string name="install_orbot">Установить Orbot</string>
-    <string name="install_update">Установить обновление\?</string>
     <string name="intro_account">Ваш аккаунт</string>
     <string name="intro_chat_details">Детали чата</string>
     <string name="intro_desc_account">Если у Вас уже есть учетная запись, Вы можете просто войти в систему с помощью chat address и пароля</string>
@@ -565,10 +533,10 @@
     <string name="invalid_muc_nick">Неверное имя</string>
     <string name="invalid_username">Некорректное имя</string>
     <string name="invite">Пригласить</string>
-    <string name="inviteUser_Subject">приглашает вас присоединиться через</string>
     <string name="invite_again">Пригласить снова</string>
     <string name="invite_contact">Пригласить контакт</string>
     <string name="invite_to_app">Пригласить в Jiddy</string>
+    <string name="invite_to_server">Пригласить на сервер</string>
     <string name="is_typing">печатает…</string>
     <string name="jabber_id_copied_to_clipboard">Скопировать JID в буфер обмена</string>
     <string name="jabber_ids_are_visible_to_admins">JID видим для админов.</string>
@@ -603,7 +571,6 @@
     <string name="log_in">Войти</string>
     <string name="load_more_messages">Загрузить больше сообщений</string>
     <string name="local_server">Локальный сервер</string>
-    <string name="locating">Определение местоположения…</string>
     <string name="location">Местоположение</string>
     <string name="location_sharing_disabled">Возможность делиться местоположением отключена в настройках</string>
     <string name="magic_create_text_fixed">Вас пригласили в %1$s. Имя пользователя уже выбрано для вас. Мы поможем вам создать учетную запись.
@@ -636,9 +603,6 @@
     <string name="message_decrypting">Расшифровка сообщения. Пожалуйста подождите…</string>
     <string name="message_deleted">Сообщение было удалено</string>
     <string name="message_retracted">Это сообщение было отозвано (%s)</string>
-    <string name="message_encryption">Шифрование сообщений</string>
-    <string name="message_options">Параметры сообщения</string>
-    <string name="messages_channel_name">Сообщения</string>
     <string name="mgmt_account_are_you_sure">Вы уверены\?</string>
     <string name="mgmt_account_delete">Удалить аккаунт</string>
     <string name="mgmt_account_delete_confirm_message">Если Вы удалите свою учетную запись, вся Ваша локальная история переписки будет потеряна.
@@ -648,7 +612,6 @@
     <string name="mgmt_account_publish_avatar">Опубликовать аватар</string>
     <string name="mgmt_account_publish_pgp">Опубликовать PGP - ключ</string>
     <string name="mgmt_account_reconnect">Переподключить</string>
-    <string name="microphone_unavailable">Ваш микрофон недоступен</string>
     <string name="missed_call">Пропущенный звонок</string>
     <string name="missed_call_timestamp">Пропущенный звонок · %s</string>
     <string name="missed_calls_channel_name">Пропущенные звонки</string>
@@ -657,13 +620,10 @@
     <string name="moderated">Сделать конференцию модерируемой</string>
     <string name="moderator">модератор</string>
     <string name="modified_conference_options">Настройки конференции изменены!</string>
-    <string name="monospace">моноширинный</string>
     <string name="move_data">Перенести данные</string>
     <string name="mtm_accept_cert">Принять неизвестный сертификат\?</string>
-    <string name="mtm_accept_servername">Имя сервера не совпадает. Принять\?</string>
     <string name="mtm_cert_details">Детали сертификата:</string>
     <string name="mtm_connect_anyway">Все равно подключиться\?</string>
-    <string name="mtm_hostname_mismatch">Сервер не может быть опознан как \"%s\". Сертификат действителен только для:</string>
     <string name="mtm_trust_anchor">Сертификат не подписан авторизованным центром сертификации.</string>
     <plurals name="n_missed_calls_from_x">
         <item quantity="one">%1$d пропущенный звонок от %2$s</item>
@@ -690,10 +650,8 @@
     <string name="nickname">Псевдоним для этой конференции</string>
     <string name="no">Нет</string>
     <string name="no_accounts">(Нет активных аккаунтов)</string>
-    <string name="no_active_accounts_support_this">Ни один активный аккаунт не поддерживает эту функцию</string>
     <string name="no_affiliation">Нет принадлежности</string>
     <string name="no_application_found">Приложение не найдено</string>
-    <string name="no_application_found_to_display_location">Нет соответствующего приложения для показа местоположения</string>
     <string name="no_application_found_to_open_file">Не удалось найти подходящее приложение для открытия файла</string>
     <string name="no_application_found_to_open_link">Не удалось найти подходящее приложение для открытия ссылки</string>
     <string name="no_application_found_to_view_contact">Не найдено приложений для просмотра контакта</string>
@@ -714,9 +672,6 @@
     <string name="no_results">Нет результата</string>
     <string name="no_role">Не в сети</string>
     <string name="no_storage_permission">Jiddy требуется доступ к внешнему хранилищу</string>
-    <string name="no_update_available">Нет доступных обновлений</string>
-    <string name="no_users_hint_channel">В этой конференции нет участников. Пригласите ваших контактов или используйте кнопку \"Поделиться\" для распространения этого XMPP-адреса.</string>
-    <string name="no_users_hint_group_chat">В этой конференции нет участников.</string>
     <string name="no_write_access_in_public_muc">В данный момент вы не участвуете в этой конференции и не имеете доступа для записи.
 \nПерейдите к сведениям о конференции, нажав <b>OK</b>, и отправьте личное сообщение модератору, администратору или владельцу, нажав и удерживая имя одного из участников в верхней/передней части списка, чтобы запросить доступ для записи.</string>
     <string name="no_xmpp_adddress_found">XMPP-адрес не найден</string>
@@ -758,7 +713,6 @@
     <string name="open_settings">Открыть настройки</string>
     <string name="open_website">Открыть веб-сайт</string>
     <string name="open_with">Открыть с помощью…</string>
-    <string name="open_x_file">Открыть %s</string>
     <string name="openkeychain_required">OpenKeychain</string>
     <string name="openkeychain_required_long">%1$s использует приложение <b>OpenKeychain</b> для шифрования/расшифровки сообщений и управления Вашими открытыми ключами.
 \n
@@ -773,12 +727,9 @@
     <string name="other_devices">Другие устройства</string>
     <string name="outcast">заблокированный</string>
     <string name="outgoing_call">Исходящий звонок</string>
-    <string name="outgoing_call_duration" formatted="false">%s · исходящий звонок · %s</string>
-    <string name="outgoing_call_time">%s ·исходящий звонок</string>
     <string name="owner">владелец</string>
     <string name="owners_can_edit_subject">Владельцы могут изменять эту тему.</string>
     <string name="owners_can_invite_others">Владельцы могут приглашать других.</string>
-    <string name="p1_s3_filetransfer">Обмен файла HTTP для S3</string>
     <string name="participant">участник</string>
     <string name="participants">Участники</string>
     <plurals name="participants">
@@ -802,9 +753,7 @@
     <string name="plain_text_document">Текстовый документ</string>
     <string name="please_enable_an_account">Пожалуйста, включите учетную запись</string>
     <string name="please_enter_name">Пожалуйста, укажите название конференции</string>
-    <string name="please_enter_password">Пожалуйста, введите пароль для этого аккаунта</string>
     <string name="please_enter_xmpp_address">Пожалуйста укажите XMPP адрес</string>
-    <string name="please_wait">Пожалуйста, подождите…</string>
     <string name="please_wait_for_keys_to_be_fetched">Пожалуйста, подождите извлечения ключей</string>
     <string name="preemptively_grant">Предоставить запрос на подписку</string>
     <string name="pref_about_conversations_summary">Информация о сборке и лицензии</string>
@@ -818,8 +767,6 @@
     <string name="pref_allow_message_correction_summary">Разрешить Вашим контактам редактировать свои сообщения задним числом</string>
     <string name="pref_allow_message_retraction">Разрешить отзыв сообщения</string>
     <string name="pref_allow_message_retraction_summary">Разрешить Вашим контактам отзывать свои сообщения задним числом</string>
-    <string name="pref_allowmergemessages">Объединить сообщения</string>
-    <string name="pref_allowmergemessages_sum">Попробовать объединить сообщения, если они пришли с одного jid</string>
     <string name="pref_alternative_voice_settings">Альтернативный способ записи голоса</string>
     <string name="pref_alternative_voice_settings_summary">Если у вас возникли проблемы во время записи голоса, используйте эту настройку для изменения кодека.</string>
     <string name="pref_attachments">Вложения</string>
@@ -835,7 +782,6 @@
     <string name="pref_broadcast_last_activity_summary">Сообщать всем контактам, когда Вы используете Jiddy</string>
     <string name="pref_call_ringtone_summary">Мелодия звонка для входящего вызова</string>
     <string name="pref_channel_discovery">Способ обнаружения конференции</string>
-    <string name="pref_channel_discovery_summary">Большинству пользователей следует выбрать «jabber.network», чтобы получить лучшие предложения из всей общедоступной экосистемы XMPP.</string>
     <string name="pref_chat_states">Уведомления о наборе текста</string>
     <string name="pref_chat_states_summary">Сообщать Вашим контактам, когда Вы пишете им сообщения</string>
     <string name="pref_choose_camera_summary">Выберите пользовательское приложение для камеры</string>
@@ -852,8 +798,6 @@
     <string name="pref_dont_trust_system_cas_title">Не доверять системным УЦ</string>
     <string name="pref_easy_downloader">Автоматическая загрузка всех вложений</string>
     <string name="pref_easy_downloader_summary">Автоматически загружать все вложения в публичных конференциях и от незнакомцев вместо того, чтобы показывать кнопку ручной загрузки.</string>
-    <string name="pref_enable_multi_accounts_summary">Вы хотите использовать несколько аккаунтов\?</string>
-    <string name="pref_enable_multi_accounts_title">Использовать несколько аккаунтов</string>
     <string name="pref_enable_otr">Включить OTR-шифрование (BETA)</string>
     <string name="pref_enable_otr_summary">Включите шифрование OTR для шифрования сообщений. OTR по-прежнему крайне нестабилен, используйте его, только если знаете, что делаете.</string>
     <string name="pref_enable_persistent_rooms_summary">Сделайте конференции постоянными и не удаляйте их с сервера после того, как последний пользователь покинул чат.</string>
@@ -867,7 +811,6 @@
     <string name="pref_general">Общее</string>
     <string name="pref_headsup_notifications">Системные уведомления</string>
     <string name="pref_headsup_notifications_summary">Показывать уведомления</string>
-    <string name="pref_import_settings">Импорт настроек</string>
     <string name="pref_incoming_call_notification_settings">Настройки уведомлений о входящих звонках</string>
     <string name="pref_input_options">Ввод</string>
     <string name="pref_invidious_host">Invidious хост</string>
@@ -880,13 +823,10 @@
     <string name="pref_auto_away_summary">Устанавливать статус «Отсутствую» через указанное число минут бездействия. 0 — отключить.</string>
     <string name="pref_auto_xa">Авто «Давно отошёл» через</string>
     <string name="pref_auto_xa_summary">Устанавливать статус «Давно отошёл» через указанное число минут бездействия. 0 — отключить.</string>
-    <string name="pref_mappreview_host">Хост предварительного просмотра карты</string>
-    <string name="pref_mappreview_host_summary">Использование пользовательского узла предварительного просмотра карты</string>
     <string name="pref_max_resend_time_summary">При сбое отправки простого сообщения максимальное время для повторной отправки. Когда количество повторных отправок превышает половину максимального времени, сообщение будет задержано из-за трафика.</string>
     <string name="pref_max_resend_time_title">Максимальное время повторной отправки сообщения об ошибке</string>
     <string name="pref_memory_management_summary">Показать размер каталога мультимедиа</string>
     <string name="pref_message_notification_settings">Настройки уведомления о сообщениях</string>
-    <string name="pref_more_notification_settings">Настройки уведомлений</string>
     <string name="pref_more_notification_settings_summary">Важность, звук, вибрация</string>
     <string name="pref_notification_grace_period">Период отсрочки</string>
     <string name="pref_notification_grace_period_summary">Время, в течение которого уведомления отключаются после обнаружения активности на одном из ваших других устройств.</string>
@@ -939,18 +879,12 @@
     <string name="pref_scroll_to_bottom">Прокрутка вниз</string>
     <string name="pref_scroll_to_bottom_summary">Прокручивать вниз после отправки сообщения</string>
     <string name="pref_security_settings">Конфиденциальность</string>
-    <string name="pref_send_crash">Отправлять отчеты о сбоях</string>
-    <string name="pref_send_crash_summary">Отправляя трассировку стека, Вы помогаете разработке Jiddy</string>
     <string name="pref_show_connection_options">Расширенные настройки подключения</string>
     <string name="pref_show_connection_options_summary">Показывать имя хоста и порт при создании аккаунта</string>
-    <string name="pref_show_date_in_quotes">Показать дату и время сообщений</string>
-    <string name="pref_show_date_in_quotes_summary">Показывать дату и время ваших цитируемых сообщений.</string>
     <string name="pref_show_dynamic_tags">Показывать динамические теги</string>
     <string name="pref_show_dynamic_tags_summary">Разрешить организацию с помощью тегов</string>
     <string name="pref_show_foreground_service">Использовать фоновую службу</string>
     <string name="pref_show_foreground_service_summary">Некоторые устройства Android закрывают приложения по прошествии некоторого времени, и вы теряете возможность получать новые сообщения. Если вы столкнулись с такой проблемой - попробуйте активировать фоновую службу. Имейте ввиду, что если эта опция включена - значок уведомления будет отображаться постоянно.</string>
-    <string name="pref_show_intro">Показ ознакомительных экранов</string>
-    <string name="pref_show_intro_summary">Показать ознакомительные экраны еще раз</string>
     <string name="pref_show_links_inside">Предпросмотр ссылок в чате</string>
     <string name="pref_show_links_inside_summary">Предпросмотр ссылок внутри чата (будет устанавливаться соединение с сервером, указанным в ссылке).</string>
     <string name="pref_show_http_upload_description">Показывать описание HTTP Upload</string>
@@ -961,7 +895,6 @@
     <string name="pref_show_own_accounts_summary">Отображать мои учетные записи в чатах и контактах, если используется несколько учетных записей.</string>
     <string name="pref_show_record_voice_btn">Показать кнопки записи голоса и фотосъемки</string>
     <string name="pref_show_record_voice_btn_summary">Показывать кнопку записи голоса и кнопку сфотографировать в поле ввода как быстрое действие</string>
-    <string name="pref_showtextformatting">Показать панель инструментов форматирования текста</string>
     <string name="muji_join">Начать групповой звонок</string>
     <string name="muji_call_bar_title">Голосовой чат</string>
     <string name="muji_call_bar_join">Вступить</string>
@@ -983,9 +916,7 @@
     <string name="muji_conference_not_joined">Сначала войдите в групповой чат</string>
     <string name="muji_audio_conference">Только аудио</string>
     <string name="muji_video_conference">Аудио + видео</string>
-    <string name="muji_mic_on">Микрофон вкл</string>
     <string name="muji_mic_off">Микрофон выкл</string>
-    <string name="muji_video_on">Камера вкл</string>
     <string name="muji_video_off">Камера выкл</string>
     <string name="muji_switch_camera">Сменить камеру</string>
     <string name="muji_speaker_on">Динамик включён</string>
@@ -994,16 +925,12 @@
     <string name="muji_whiteboard">Доска</string>
     <string name="muji_self">Вы</string>
     <string name="muji_state_ended">Завершено</string>
-    <string name="pref_showtextformatting_sum">Показывать панель инструментов форматирования текста в чате, когда отображается клавиатура</string>
-    <string name="pref_sound">Рингтон</string>
-    <string name="pref_sound_summary">Воспроизводить звук, когда получено новое сообщение</string>
     <string name="pref_start_search">Прямой поиск</string>
     <string name="pref_sort_by_last_message">Сортировать чаты и контакты по последнему сообщению</string>
     <string name="pref_sort_by_last_message_summary">Сортировать чаты, контакты и комнаты по последнему сообщению</string>
     <string name="pref_start_search_summary">Открывать клавиатуру и помещать курсор в поле поиска на экране «Начать беседу»</string>
     <string name="pref_theme_auto">Автоматическая</string>
     <string name="pref_theme_black">Чёрная (AMOLED)</string>
-    <string name="pref_theme_blue">Синий</string>
     <string name="pref_theme_color_options">Цвет темы</string>
     <string name="pref_theme_color_options_summary">Выберите цветовую схему</string>
     <string name="pref_theme_custom">Пользовательский</string>
@@ -1051,8 +978,6 @@
     <string name="pref_use_tor_summary">Направлять все соединения через сеть Tor.</string>
     <string name="pref_use_unicolored_chatbg">Использование однотонного фона</string>
     <string name="pref_use_unicolored_chatbg_summary">Использовать однотонный фон в чатах.</string>
-    <string name="pref_validate_hostname">Проверять имя хоста через DNSSEC</string>
-    <string name="pref_validate_hostname_summary">Сертификаты сервера, содержащие проверенное имя хоста, считаются проверенными</string>
     <string name="pref_vibrate">Вибрация</string>
     <string name="pref_vibrate_in_chat">Вибрация в открытом чате</string>
     <string name="pref_vibrate_in_chat_summary">Вибрация при новом сообщении в открытом чате</string>
@@ -1105,23 +1030,14 @@
     <string name="vcard_photo_remove">Удалить фото</string>
     <string name="vcard_photo_show">Показать фото</string>
     <string name="vcard_saved">Профиль сохранён</string>
-    <string name="vcard_save_failed">Не удалось сохранить профиль</string>
     <string name="vcard_photo_removed">Фото удалено</string>
-    <string name="vcard_photo_removal_failed">Не удалось удалить фото</string>
-    <string name="vcard_type_home">Домашний</string>
-    <string name="vcard_type_work">Рабочий</string>
-    <string name="vcard_type_cell">Мобильный</string>
-    <string name="vcard_read_only">Этот профиль только для просмотра</string>
-    <string name="vcard_loading">Загрузка профиля…</string>
     <string name="vcard_nothing">Нет данных профиля</string>
     <string name="publish">Опубликовать</string>
     <string name="publishing">Публикация…</string>
     <string name="qr_code_scanner_needs_access_to_camera">Сканеру QR-кодов нужен доступ к камере</string>
     <string name="quote">Цитировать</string>
-    <string name="readmore">Подробнее</string>
     <string name="receive_presence_updates">Принимать обновления присутствия</string>
     <string name="received_message_from_stranger">Принимать сообщения от не знакомых контактов</string>
-    <string name="receiving_file">Получено %1$s</string>
     <string name="recently_used">Часто используемые</string>
     <string name="reconnecting_call">Повторное соединение звонка</string>
     <string name="reconnecting_video_call">Повторное соединение видеозвонка</string>
@@ -1131,7 +1047,6 @@
     <string name="registration_password_too_weak">Ошибка регистрации: Пароль слишком простой</string>
     <string name="registration_please_wait">Ошибка регистрации: Попробуйте позже</string>
     <string name="reject_request">Отклонить запрос</string>
-    <string name="remind_later">позже</string>
     <string name="remote_fingerprint">Удаленный отпечаток</string>
     <string name="remote_server_not_found">Сервер не найден</string>
     <string name="remote_server_timeout">Таймаут удаленного сервера</string>
@@ -1148,14 +1063,11 @@
     <string name="reply">Ответить</string>
     <string name="report_jid_as_spammer">Пометить этот JID, как отправляющий нежелательные сообщения.</string>
     <string name="request_now">Запросить сейчас</string>
-    <string name="request_permissions_message">Jiddy запросит у Вас несколько разрешений. Они необходимы, чтобы пользоваться всеми возможностями мессенджера. Если какое-либо разрешение не будет получено, приложение будет закрыто.</string>
-    <string name="request_permissions_message_again">Вы запретили некоторые или все разрешения, необходимые для чата в монокле. Хотите перейти к настройкам и разрешить эти разрешения? Если вы откажете в любом из этих разрешений, приложение закроется.</string>
     <string name="request_presence_updates">Пожалуйста, сначала запросите обновления присутствия Вашего контакта.
 \n
 \n<small>Это будет использоваться для определения того, какой клиент использует ваш контакт.</small></string>
     <string name="respond">Ответить</string>
     <string name="restart">Перезапуск</string>
-    <string name="restore">Восстановить</string>
     <string name="retry_decryption">Повторить расшифровку</string>
     <string name="return_to_ongoing_call">Возврат к текущему вызову</string>
     <string name="rtp_state_accepting_call">Прием вызова</string>
@@ -1198,9 +1110,6 @@
     <string name="send_failed_resend">не удалось отправить, пробую снова…</string>
     <string name="send_location">Отправить местоположение</string>
     <string name="live_location">Live геолокация</string>
-    <string name="live_location_interval">Интервал обновления</string>
-    <string name="live_location_duration">Длительность</string>
-    <string name="live_location_option">%d сек</string>
     <string name="live_location_hint">Введите длительность в минутах и интервал обновления в секундах.</string>
     <string name="live_location_duration_hint">Длительность (минуты)</string>
     <string name="live_location_interval_hint">Интервал обновления (секунды)</string>
@@ -1210,8 +1119,6 @@
     <string name="start">Начать</string>
     <string name="send_message">Отправить сообщение</string>
     <string name="send_message_to_x">Отправить сообщение %s</string>
-    <string name="send_never">Больше не спрашивать</string>
-    <string name="send_now">Отправить сейчас</string>
     <string name="send_omemo_message">Сообщение…</string>
     <string name="send_omemo_x509_message">Отправить сообщение, зашифрованное v\\OMEMO</string>
     <string name="send_pgp_message">Сообщение…</string>
@@ -1223,8 +1130,14 @@
     <string name="sending">отправка…</string>
     <string name="sending_x_file">Отправка %s</string>
     <string name="server_does_not_support_easy_onboarding_invites">Сервер не поддерживает создание приглашений</string>
+    <string name="server_does_not_support_account_invites">Сервер не поддерживает приглашения на создание аккаунта</string>
+    <string name="invite_account_username_hint">Имя аккаунта (необязательно)</string>
+    <string name="invite_account_subscribe">Добавить меня в контакты нового аккаунта</string>
+    <string name="create_account_invite">Создать приглашение</string>
+    <string name="invite_expires_on">Действует до %1$s</string>
+    <string name="invite_does_not_expire">Бессрочно</string>
+    <string name="invite_account_explanation">Пригласите нового пользователя на свой сервер. Пароль он задаст сам; имя можно оставить пустым или зарезервировать здесь.</string>
     <string name="server_hint">Выбрать сервер</string>
-    <string name="server_info_adhoc_invite">XEP-0050: Ad-Hoc Commands: user invite</string>
     <string name="server_info_available">да</string>
     <string name="server_info_blocking">XEP-0191: Blocking Command</string>
     <string name="server_info_broken">Поломано</string>
@@ -1292,9 +1205,6 @@
     <string name="start_conversation">Начать беседу</string>
     <string name="start_orbot">Запуск Orbot</string>
     <string name="status_message">Статус</string>
-    <string name="strikethrough">зачеркивание</string>
-    <string name="success_import_settings">Настройки успешно импортированы.</string>
-    <string name="sure_delete_fingerprint">Вы уверены, что хотите удалить этот отпечаток\?</string>
     <string name="switch_to_conversation">Перейти к разговору</string>
     <string name="tap_share_button_send_invite">Нажмите кнопку \"Поделиться\", чтобы отправить контакту приглашение на %1$s.</string>
     <string name="this_account_is_disabled">Вы отключили данный аккаунт</string>
@@ -1327,7 +1237,6 @@
     <string name="topic">Тема</string>
     <string name="touch_to_choose_picture">Коснитесь аватара, чтобы выбрать изображение из галереи</string>
     <string name="touch_to_fix">Нажмите здесь для изменения Ваших учетных записей</string>
-    <string name="transcoding_video">Сжимание видео</string>
     <string name="trust_omemo_fingerprints">Доверенные OMEMO Отпечатки</string>
     <string name="try_again">Попробовать снова</string>
     <string name="unable_to_connect_to_keychain">Не удается подключиться к OpenKeychain</string>
@@ -1350,16 +1259,11 @@
     <string name="unpublish_pgp_message">Вы уверены, что хотите удалить ваш открытый OpenPGP ключ из вашего уведомления о присутствии?
 \nВаши контакты больше не смогут посылать вам зашифрованные OpenPGP сообщения.</string>
     <string name="until_further_notice">До особого распоряжения</string>
-    <string name="update">обновить</string>
     <string name="update_available">Доступна версия %1$s.
 \n
 \nРазмер: %2$s
 \n
 \nОбновить до версии %1$s сейчас\?</string>
-    <string name="update_info">Jiddy скачивает и устанавливает новую версию автоматически.
-\n
-\nПожалуйста, подождите…</string>
-    <string name="update_service">Служба обновлений Jiddy</string>
     <string name="updated_to_monocles">Мы успешно обновили Monocles Messenger до Jiddy
 \n
 \nСотрудничество проектов Jiddy и Monocles Messenger было расширено в ноябре 2020 года. В будущем приложение Monocles Messenger будет развиваться как Jiddy.
@@ -1402,17 +1306,14 @@
     <string name="videos">видео</string>
     <string name="videos_usage">Использование памяти видео</string>
     <string name="view_contact_details">Просмотреть детали контакта</string>
-    <string name="view_conversation">Просмотр беседы</string>
     <string name="view_media">Просмотреть медиа</string>
     <string name="visitor">посетитель</string>
     <string name="waiting">ожидание…</string>
     <string name="waiting_for_transfer">Ожидание передачи</string>
     <string name="web_address">веб-адрес</string>
-    <string name="webview_not_available">Webview недоступен на вашем устройстве.</string>
     <string name="welcome_existing_account">У меня есть аккаунт</string>
     <string name="welcome_header">Добро пожаловать в
 \nJiddy</string>
-    <string name="welcome_server_info">Мы рекомендуем использовать сервер Jiddy.</string>
     <string name="welcome_text">…это свободный и безопасный XMPP/Jabber клиент.</string>
     <string name="without_mutual_presence_updates"><b>Предупреждение:</b> отправка без взаимного обновления присутствия может вызвать непредвиденные проблемы.
 \n
@@ -1430,12 +1331,6 @@
     <string name="your_nick_has_been_changed">Ваш ник был изменен</string>
     <string name="your_server">Ваш сервер</string>
     <string name="your_server_invitation">Ваше приглашение на сервер</string>
-    <plurals name="view_users">
-        <item quantity="one">Посмотреть %1$d</item>
-        <item quantity="few">Посмотреть %1$d</item>
-        <item quantity="many">Посмотреть %1$d</item>
-        <item quantity="other">Посмотреть %1$d</item>
-    </plurals>
     <string name="your_status">Ваш статус</string>
     <plurals name="toast_delete_certificates">
         <item quantity="one">%d сертификат удален</item>
@@ -1507,38 +1402,20 @@
     <string name="delete_avatar">Удалить собственный аватар</string>
     <string name="continue_btn">Продолжать</string>
     <string name="transcoding_video_x">Сжатие видео (%s \%%)</string>
-    <string name="otr_fingerprint">OTR-отпечаток</string>
-    <string name="otr_fingerprint_selected_message">OTR-отпечаток сообщения</string>
-    <string name="toast_message_otr_fingerprint">Отпечаток OTR скопирован в буфер обмена!</string>
     <string name="verify_otr">Подтвердить OTR</string>
     <string name="otr_session_not_started">Отправьте сообщение, чтобы начать зашифрованный чат</string>
-    <string name="i_have_written">Я написал:</string>
     <string name="send_otr_message">Сообщение…</string>
     <string name="unknown_otr_fingerprint">Неизвестный отпечаток OTR</string>
     <string name="grant">Грант</string>
     <string name="close">Закрыть</string>
-    <string name="no_manage_storage_permission">Начиная с Android 11 приложениям требуется специальное разрешение для доступа ко всем типам файлов во внешнем хранилище. Чат monocles попросит вас предоставить это разрешение для продолжения.</string>
     <string name="close_format_text">Вы действительно хотите закрыть панель инструментов форматирования текста\? Вы можете снова включить панель инструментов в настройках.</string>
-    <string name="bold">смелый</string>
     <string name="conference_technical_problems">Вы покинули эту конференцию по техническим причинам</string>
     <string name="account_status_incompatible_client">Несовместимый клиент</string>
-    <string name="sending_x_file_x">Отправка %1$s (%2$s %)</string>
-    <string name="pref_theme_White">Белый</string>
     <string name="rtp_state_content_add_video">Переключиться на видеовызов\?</string>
     <string name="rtp_state_content_add">Добавить дополнительные треки\?</string>
     <string name="create_monocles_account">Зарегистрироваться</string>
-    <string name="copy_file_to">Скопировать файл в %s</string>
-    <string name="help_format_text">Вы можете использовать простые параметры стиля для форматирования текста. Ключи для определения начала и конца форматирования находятся точно в начале и конце слова или группы слов. Должен быть пробел перед начальным ключом и пробел после конечного ключа, иначе форматирование не будет распознано.
-\n
-\nВы можете использовать инструменты непосредственно во время письма, нажатие на инструмент вставит ключ в позицию курсора. Или вы можете отметить слово или группу слов и нажать кнопку форматирования.</string>
-    <string name="optimize_database">Оптимизация базы данных… Пожалуйста, подождите…</string>
     <string name="verifying_omemo_keys_trusted_source_account">Вы собираетесь проверить ключи OMEMO своей учетной записи. Это безопасно только в том случае, если вы перешли по этой ссылке из надежного источника, где только вы могли опубликовать эту ссылку.</string>
     <string name="download_failed_invalid_file">Загрузка не удалась: неверный файл</string>
-    <string name="orbot_not_found">Orbot не найден</string>
-    <string name="account_status_temporary_auth_failure">Временная ошибка аутентификации</string>
-    <string name="title_activity_about_x">О %s</string>
-    <string name="x_has_written">%s написал:</string>
-    <string name="vector_graphic">векторная графика</string>
     <string name="multimedia_file">мультимедийный файл</string>
     <string name="title_undo_swipe_out_group_chat">Отменить удаление конференции</string>
     <string name="title_undo_swipe_out_channel">Отменить удаление конференции</string>
@@ -1549,16 +1426,11 @@
     <string name="pref_up_push_server_title">Push сервер</string>
     <string name="no_account_deactivated">Нет (деактивировано)</string>
     <string name="undo">Отменить</string>
-    <string name="italic">курсив</string>
     <string name="switch_to_video">Переключиться на видео</string>
     <string name="enable_notifications">Включить уведомления</string>
-    <string name="receiving_file_x">Получение %1$s (%2$s %)</string>
     <string name="no_otr_session_found">Действительная сессия OTR не найдена!</string>
-    <string name="copy_otr_clipboard_description">Скопировать отпечаток OTR в буфер обмена</string>
-    <string name="otr_warning">Поддержка шифрования OTR находится в бета-режиме. Нажмите «Подробнее», чтобы получить дополнительную информацию. Откроется ссылка в браузере.</string>
     <string name="moderate_message">Модерация</string>
     <string name="retract_message">Отозвать сообщение</string>
-    <string name="retract_message_dialog_msg">Вы действительно хотите отозвать это сообщение?</string>
     <string name="reply_to">Ответить на</string>
     <string name="moderate_reason">Причина модерации</string>
     <string name="unable_to_moderate">Невозможно модерировать</string>
@@ -1572,12 +1444,10 @@
     <string name="only_this_thread">Показать только эту нить</string>
     <string name="pref_dialler_integration_incoming">Используйте учетные записи телефонов для входящих вызовов</string>
     <string name="pref_dialler_integration_incoming_summary">Входящие вызовы с телефонных номеров могут звонить с помощью системного номеронабирателя вместо настроек уведомлений этого приложения</string>
-    <string name="thread_marker">Маркер нити</string>
-    <string name="thread_locked">Тема заблокирована</string>
     <string name="tags">Теги</string>
     <string name="action_execute">Выполнить действие</string>
+    <string name="action_complete">Действие завершено</string>
     <string name="block_media">Блокировать медиа</string>
-    <string name="new_contact">Новый контакт</string>
     <string name="add_to_home_screen">Добавить на домашний экран</string>
     <string name="or_use_another">... или выберите другой ниже</string>
     <string name="action_dialpad">Клавиатура для набора номера</string>
@@ -1592,31 +1462,19 @@
     <string name="custom_accent_color">Пользовательский акцентный цвет</string>
     <string name="clear_blocked_media">Очистить заблокированный носитель</string>
     <string name="monocles_account_introduction">Зарегистрируйтесь сейчас и <b>получите безопасную учетную запись monocles, питаемую регенеративной энергией</b>, чтобы напрямую начать общение.</string>
-    <string name="cleanup_conversations">Очистить разговоры</string>
     <string name="configure_room">⚙️ Настроить комнату</string>
-    <string name="execute_action">Выполнить</string>
-    <string name="save_as_contact_bookmark">Сохранить как контакт/закладку</string>
-    <string name="new_contact_or_group">Новый контакт или конференция</string>
     <string name="colors">Цвета</string>
     <string name="you_may_sometimes_have_to">Иногда вам может потребоваться принудительно закрыть приложение, чтобы изменения вступили в силу.</string>
     <string name="please_be_patient">Пожалуйста, будьте терпеливы...</string>
     <string name="notify_only_when_highlighted_or_replied">Уведомлять об упоминаниях и ответах</string>
-    <string name="pref_follow_thread_in_channel_summary">Установите маркер темы, соответствующий просматриваемому в данный момент сообщению</string>
-    <string name="pref_follow_thread_in_channel">Автоматическое отслеживание цепочек в конференциях</string>
     <string name="show_less">"
 \nсвернуть"</string>
     <string name="show_more">"
 \nразвернуть"</string>
-    <string name="collapse_message_signs_summary">Установите максимальное количество знаков, чтобы свернуть сообщение</string>
-    <string name="collapse_message_signs_title">Свернуть длинные текстовые сообщения</string>
     <string name="related_chats">Похожие конференции</string>
-    <string name="action_complete">Действие завершено</string>
     <string name="moderate_recent">Модерировать сообщения\?</string>
     <string name="confirm_delete_attachment_summary">Хотите пропустить подтверждение при удалении локального файла из чата?</string>
     <string name="pref_confirm_delete_attachment">Пропустить подтверждение удаления файлов из чатов</string>
-    <string name="pref_use_blue_readmarkers_title">Используйте синие маркеры чтения</string>
-    <string name="pref_use_blue_readmarkers_summary">Используйте синие маркеры чтения вместо белых или черных</string>
-    <string name="chat_background">Фон чатов</string>
     <string name="message_reaction">Отправить реакцию</string>
     <string name="show_reactions">Кто отреагировал</string>
     <string name="show_message">Показать сообщение</string>
@@ -1633,17 +1491,12 @@
     <string name="pref_custom_theme_color_options_summary">Установите свои собственные цвета темы</string>
     <string name="choose_emoji">Выберите смайл</string>
     <string name="show_keyboard">Показать клавиатуру</string>
-    <string name="pref_show_thread_feature_summary">Активируйте значок темы в поле ввода и разрешите создавать и отслеживать темы</string>
-    <string name="pref_show_thread_feature">Активировать функцию темы</string>
-    <string name="app_title" formatted="true">Jiddy</string>
     <string name="edit_sytemaccount_or_xmppaccount">Изменить контакт в приложении или телефонный контакт?</string>
     <string name="edit_sytemaccount">Контакт в телефоне</string>
     <string name="edit_chat_contact">Контакт в приложении</string>
     <string name="enter_user_name">Введите имя</string>
     <string name="account_color">Цвет аккаунта</string>
     <string name="account_color_summary">Используется в списках разговоров, контактов и уведомлениях</string>
-    <string name="notifications_enabled">Уведомления включены</string>
-    <string name="notifications_disabled">Уведомления отключены. Пожалуйста, активируйте их в настройках телефона.</string>
     <string name="pref_show_less_avatars">Не показывать свой аватар в конференциях</string>
     <string name="pref_show_less_avatars_summary">В конференциях не будет виден личный аватар</string>
     <string name="no_media_permission">Разрешение не предоставлено</string>
@@ -1663,15 +1516,10 @@
     <string name="pref_delete_background_summary">Удалите собственное фоновое изображение из чата</string>
     <string name="no_background_set">Нет пользовательского набора фона</string>
     <string name="input_field">Поле ввода</string>
-    <string name="thanks">Спасибо за использование чата монокли! Пожалуйста, рассмотрите возможность поддержать разработку небольшим пожертвованием.❤️</string>
-    <string name="donation_link">https://monocles.eu/more/#donation-section</string>
-    <string name="donate">Пожертвовать</string>
     <string name="pref_enforce_dane_summary">Подключайте учетную запись только после успешной проверки DANE</string>
     <string name="pref_enforce_dane">Подтвердить DANE</string>
     <string name="dane_failed">DANE не удалось</string>
     <string name="magic_create_text">Мы проведем вас через процесс создания учетной записи со случайным паролем, который вы можете использовать или изменить на свой собственный пароль на следующей странице. \\nТогда вы сможете общаться с пользователями этого и других провайдеров, сообщив им свой полный XMPP-адрес.</string>
-    <string name="use_monocles">Я предпочитаю monocles</string>
-    <string name="describe_issue">Пожалуйста, опишите вашу проблему подробно. Спасибо.</string>
     <string name="reconnect_on_other_host">Переподключитесь на другом хосте</string>
     <string name="verified_with_qr_code"> - подтверждено QR-кодом</string>
     <string name="key_automatically_accepted"> - ключ не проверен</string>
@@ -1687,7 +1535,6 @@
 \nи многое другое на <a href="https://monocles.eu/more/">https://monocles.eu/more/</a></string>
     <string name="unknown">Неизвестный</string>
     <string name="chats">Чаты</string>
-    <string name="calls">Звонки</string>
     <string name="stories">История</string>
     <string name="accounts">Аккаунты</string>
     <string name="notes">Заметки</string>
@@ -1719,7 +1566,6 @@
     <string name="no_tags">Тегов пока нет</string>
     <string name="tag_notes_count">Заметок: %1$d</string>
     <string name="sync_notes">Синхронизировать заметки</string>
-    <string name="syncing_notes">Синхронизация…</string>
     <string name="tag_prefix">#%1$s</string>
     <string name="search_notes">Поиск заметок</string>
     <string name="no_notes">Заметок пока нет</string>
@@ -1733,15 +1579,10 @@
     <string name="add_to_notes_title">Добавить сообщение в заметки</string>
     <string name="note_empty">Введите заголовок, тег или текст</string>
     <string name="delete_note_confirm">Удалить заметку безвозвратно?</string>
-    <string name="unified">Контакты</string>
-    <string name="pref_hide_donation_snackbar_summary">Скрыть подсказку о пожертвовании навсегда</string>
-    <string name="pref_hide_donation_snackbar">Скрыть подсказку о пожертвовании</string>
     <string name="snikket_login_activated">Вход в Snikket активирован</string>
-    <string name="pref_use_green_blue_readmarkers_title">Использовать зеленые и синие маркеры чтения</string>
     <string name="green_and_blue">Зеленый и синий</string>
     <string name="pref_readmarkers_summary">Изменение стиля маркеров чтения</string>
     <string name="pref_readmarker_title">Стиль маркера чтения</string>
-    <string name="pref_use_green_blue_readmarkers_summary">Используйте два цветных маркера чтения. Синий — полученный, зеленый — прочитанный.</string>
     <string name="grey">Серый</string>
     <string name="blue">Синий</string>
     <string name="pref_send_link_previews_summary">Прикрепите метаданные о ссылках при отправке сообщения. Только для не зашифрованных сообщений.</string>
@@ -1764,13 +1605,8 @@
     <string name="pref_app_lock_disable_summary">Отключить блокировку приложения</string>
     <string name="pref_app_lock_enable_title">Включить блокировку приложения (бета-версия)</string>
     <string name="pref_app_lock_enable_summary">Включите блокировку приложения. Имейте в виду, что вы больше не сможете открыть приложение, если забудете PIN-код.</string>
-    <string name="pref_open_links_inapp_summary">Открытие веб-ссылок в monocles</string>
-    <string name="pref_open_links_inapp">Открыть ссылки в приложении</string>
-    <string name="new_notification">Новое уведомление</string>
     <string name="new_message">Новое сообщение</string>
     <string name="emojis">Эмодзи</string>
-    <string name="open">Открыть</string>
-    <string name="unencrypted">не зашифрованный</string>
     <string name="gifs">GIF</string>
     <string name="copy_GIFs_to_GIFs_folder">Импортировать собственные GIF-файлы через настройки приложения</string>
     <string name="save_as_gif">Сохранить как GIF</string>
@@ -1823,7 +1659,6 @@
     <string name="remove_from_all_lists">Удалить из списка</string>
     <string name="status_online">Подключен</string>
     <string name="status_offline">Не подключен</string>
-    <string name="group_badge">Группа</string>
     <string name="about_conference">О конференции</string>
     <string name="edit_conference">Изменить конференцию</string>
     <string name="conference_settings">Настройки конференции</string>
@@ -1850,11 +1685,9 @@
     <string name="whiteboard_width_short">Толщина</string>
     <string name="whiteboard_stroke_short">Цвет</string>
     <string name="whiteboard_fill_short">Заливка</string>
-    <string name="whiteboard_finish_short">Готово</string>
     <string name="whiteboard_share_short">Поделиться</string>
     <string name="whiteboard_send_short">Отправить</string>
     <string name="whiteboard_send_contact">Отправить доску как PNG</string>
-    <string name="whiteboard_send_pick">Выберите контакт или комнату, куда отправить изображение доски</string>
     <string name="whiteboard_send_confirm_title">Отправить доску?</string>
     <string name="whiteboard_send_confirm">Отправить доску изображением PNG в «%s»?</string>
     <string name="whiteboard_sending">Отправка изображения доски…</string>
@@ -1871,14 +1704,12 @@
     <string name="whiteboard_line_color">Цвет линии</string>
     <string name="whiteboard_fill_color">Цвет заливки</string>
     <string name="whiteboard_width_px">%1$d пикс.</string>
-    <string name="whiteboard_finish">Завершить рисование</string>
     <string name="whiteboard_undo">Отменить</string>
     <string name="whiteboard_clear">Очистить</string>
     <string name="whiteboard_clear_confirm">Очистить всю доску?</string>
     <string name="whiteboard_share">Поделиться доской</string>
     <string name="whiteboard_shared">Совместная · синхронизируется</string>
     <string name="whiteboard_not_shared">Локальная · не синхронизируется</string>
-    <string name="whiteboard_join">Присоединиться</string>
     <string name="whiteboard_tools_toggle">Свернуть или развернуть инструменты</string>
     <string name="xml_console">XML-консоль</string>
     <string name="enable_xml_console">Включить XML-консоль</string>
@@ -1892,5 +1723,4 @@
     <string name="xml_console_copied">Скопировано в буфер обмена</string>
     <string name="xml_console_exported">Экспортировано в %1$s</string>
     <string name="xml_console_export_failed">Не удалось экспортировать журнал XML-консоли</string>
-    <string name="pref_xml_console_summary">Записывать входящие и исходящие XML-станзы XMPP в stdout и показывать их</string>
 </resources>

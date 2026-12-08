@@ -22,6 +22,7 @@ import eu.siacs.conversations.entities.Presence;
 import eu.siacs.conversations.generator.IqGenerator;
 import eu.siacs.conversations.generator.PresenceGenerator;
 import eu.siacs.conversations.services.XmppConnectionService;
+import eu.siacs.conversations.utils.ParsTokens;
 import eu.siacs.conversations.utils.XmppUri;
 import eu.siacs.conversations.xml.Element;
 import eu.siacs.conversations.xml.Namespace;
@@ -607,6 +608,29 @@ public class PresenceParser extends AbstractParser implements
                 mXmppConnectionService.syncRoster(account);
                 mXmppConnectionService.getAvatarService().clear(contact);
             }
+            // XEP-0379 §3.5: a subscription request carrying the preauth token we issued means we
+            // must auto-approve it, add the sender to our roster and subscribe back. This is the
+            // receiving half of the XEP-0401 §6.1 client side PARS fallback. An unknown or expired
+            // token degrades gracefully to the manual approval flow (XEP-0379 §4.1).
+            final String preAuthToken = preAuthToken(packet);
+            if (preAuthToken != null
+                    && ParsTokens.consume(mXmppConnectionService, preAuthToken) != null) {
+                Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        + ": accepting pre-authenticated subscription from " + from.asBareJid());
+                // XEP-0379 3.5: approve, add to roster and subscribe back.
+                contact.setOption(Contact.Options.TO);
+                contact.setOption(Contact.Options.FROM);
+                contact.setOption(Contact.Options.IN_ROSTER);
+                contact.setOption(Contact.Options.ASKING);
+                contact.resetOption(Contact.Options.PENDING_SUBSCRIPTION_REQUEST);
+                mXmppConnectionService.sendPresencePacket(account,
+                        mPresenceGenerator.sendPresenceUpdatesTo(contact));
+                // pushes the roster item and, because ASKING is set, sends our subscription request
+                mXmppConnectionService.pushContactToServer(contact);
+                mXmppConnectionService.updateRosterUi(
+                        XmppConnectionService.UpdateRosterReason.PRESENCE, contact);
+                return;
+            }
             if (contact.getOption(Contact.Options.PREEMPTIVE_GRANT)) {
                 mXmppConnectionService.sendPresencePacket(account,
                         mPresenceGenerator.sendPresenceUpdatesTo(contact));
@@ -629,6 +653,16 @@ public class PresenceParser extends AbstractParser implements
             }
         }
         mXmppConnectionService.updateRosterUi(XmppConnectionService.UpdateRosterReason.PRESENCE, contact);
+    }
+
+    /** XEP-0379 preauth token from a subscription request, or null. */
+    private static String preAuthToken(final Element packet) {
+        final Element preAuth = packet.findChild("preauth", Namespace.PARS);
+        if (preAuth == null) {
+            return null;
+        }
+        final String token = preAuth.getAttribute("token");
+        return token == null || token.isEmpty() ? null : token;
     }
 
     @Override

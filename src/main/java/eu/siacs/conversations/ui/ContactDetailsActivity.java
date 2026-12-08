@@ -298,11 +298,9 @@ public class ContactDetailsActivity extends OmemoActivity implements OnAccountUp
 
     @Override
     protected String getShareableUri(boolean http) {
-        if (http) {
-            return "https://monocles.chat/chat/" + XmppUri.lameUrlEncode(contact.getJid().asBareJid().toEscapedString());
-        } else {
-            return "xmpp:" + Uri.encode(contact.getJid().asBareJid().toEscapedString(), "@/+");
-        }
+        // No server-side landing page exists for a third-party JID (XEP-0401 invites are
+        // account-scoped), so only the plain XMPP URI is offered.
+        return "xmpp:" + Uri.encode(contact.getJid().asBareJid().toEscapedString(), "@/+");
     }
 
     @Override
@@ -412,9 +410,6 @@ public class ContactDetailsActivity extends OmemoActivity implements OnAccountUp
                 break;
             case R.id.action_ongoing_call:
                 CallManager.returnToOngoingCall(this, mConversation);
-                break;
-            case R.id.action_share_http:
-                shareLink(true);
                 break;
             case R.id.action_share_uri:
                 shareLink(false);

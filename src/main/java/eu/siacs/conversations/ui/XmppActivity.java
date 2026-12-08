@@ -65,14 +65,11 @@ import androidx.databinding.DataBindingUtil;
 
 import com.bumptech.glide.Glide;
 import com.google.common.base.Strings;
-import com.google.common.collect.Collections2;
 
 import java.net.URL;
 import java.util.HashMap;
 import java.io.File;
 import java.util.PriorityQueue;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.atomic.AtomicReference;
 
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
@@ -95,13 +92,13 @@ import eu.siacs.conversations.ui.util.CustomTab;
 import eu.siacs.conversations.ui.util.PresenceSelector;
 import eu.siacs.conversations.ui.util.SoftKeyboardUtils;
 import eu.siacs.conversations.utils.AccountUtils;
-import eu.siacs.conversations.utils.EasyOnboardingInvite;
 import eu.siacs.conversations.utils.ExceptionHelper;
 import eu.siacs.conversations.utils.MenuDoubleTabUtil;
 import eu.siacs.conversations.utils.ThemeHelper;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.OnKeyStatusUpdated;
 import eu.siacs.conversations.xmpp.OnUpdateBlocklist;
+import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.xmpp.XmppConnection;
 import me.drakeet.support.toast.ToastCompat;
 import p32929.easypasscodelock.Utils.EasylockSP;
@@ -1151,7 +1148,8 @@ public abstract class XmppActivity extends ActionBarActivity {
         return null;
     }
 
-    public void inviteUser() {
+    /** Account picker shared by the two XEP-0401 entry points. */
+    private void pickAccount(final java.util.function.Consumer<Account> consumer) {
         if (!xmppConnectionServiceBound) {
             ToastCompat.makeText(this, R.string.not_connected_try_again, ToastCompat.LENGTH_SHORT).show();
             return;
@@ -1160,151 +1158,51 @@ public abstract class XmppActivity extends ActionBarActivity {
             ToastCompat.makeText(this, R.string.no_accounts, ToastCompat.LENGTH_SHORT).show();
             return;
         }
-        if (!selectAccountToStartEasyInvite()) {
-            if (!xmppConnectionService.multipleAccounts()) {
-                final Account mAccount = xmppConnectionService.getAccounts().get(0);
-                final String user = Jid.ofEscaped(mAccount.getJid()).getLocal();
-                final String domain = Jid.ofEscaped(mAccount.getJid()).getDomain().toEscapedString();
-                String inviteURL;
-                try {
-                    inviteURL = new getAdHocInviteUri(mAccount.getXmppConnection(), mAccount).execute().get();
-                } catch (ExecutionException e) {
-                    e.printStackTrace();
-                    inviteURL = Config.inviteUserURL + user + "%40" + domain;
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                    inviteURL = Config.inviteUserURL + user + "%40" + domain;
-                }
-                if (inviteURL == null) {
-                    inviteURL = Config.inviteUserURL + user + "%40" + domain;
-                }
-                Log.d(Config.LOGTAG, "Invite uri = " + inviteURL);
-                final String inviteText = getString(R.string.InviteText, user);
-                final Intent intent = new Intent(android.content.Intent.ACTION_SEND);
-                intent.setType("text/plain");
-                intent.putExtra(Intent.EXTRA_SUBJECT, user + " " + getString(R.string.inviteUser_Subject) + " " + getString(R.string.app_name));
-                intent.putExtra(Intent.EXTRA_TEXT, inviteText + "\n\n" + inviteURL);
-                startActivity(Intent.createChooser(intent, getString(R.string.invite_contact)));
-                overridePendingTransition(R.animator.fade_in, R.animator.fade_out);
-            } else {
-                final AlertDialog.Builder builder = new AlertDialog.Builder(this);
-                builder.setTitle(R.string.chooce_account);
-                final View dialogView = this.getLayoutInflater().inflate(R.layout.choose_account_dialog, null);
-                final Spinner spinner = dialogView.findViewById(R.id.account);
-                builder.setView(dialogView);
-                List<String> mActivatedAccounts = new ArrayList<>();
-                for (Account account : xmppConnectionService.getAccounts()) {
-                    if (account.getStatus() != Account.State.DISABLED) {
-                        if (Config.DOMAIN_LOCK != null) {
-                            mActivatedAccounts.add(account.getJid().getLocal());
-                        } else {
-                            mActivatedAccounts.add(account.getJid().asBareJid().toString());
-                        }
-                    }
-                }
-                StartConversationActivity.populateAccountSpinner(this, mActivatedAccounts, spinner);
-                builder.setPositiveButton(R.string.ok,
-                        (dialog, id) -> {
-                            final String selection = spinner.getSelectedItem().toString();
-                            final Account mAccount = xmppConnectionService.findAccountByJid(Jid.of(selection).asBareJid());
-                            final String user = Jid.of(mAccount.getJid()).getLocal();
-                            final String domain = Jid.of(mAccount.getJid()).getDomain().toEscapedString();
-                            String inviteURL;
-                            try {
-                                inviteURL = new getAdHocInviteUri(mAccount.getXmppConnection(), mAccount).execute().get();
-                            } catch (ExecutionException e) {
-                                e.printStackTrace();
-                                inviteURL = Config.inviteUserURL + user + "%40" + domain;
-                            } catch (InterruptedException e) {
-                                e.printStackTrace();
-                                inviteURL = Config.inviteUserURL + user + "%40" + domain;
-                            }
-                            if (inviteURL == null) {
-                                inviteURL = Config.inviteUserURL + user + "%40" + domain;
-                            }
-                            Log.d(Config.LOGTAG, "Invite uri = " + inviteURL);
-                            final String inviteText = getString(R.string.InviteText, user);
-                            final Intent intent = new Intent(Intent.ACTION_SEND);
-                            intent.setType("text/plain");
-                            intent.putExtra(Intent.EXTRA_SUBJECT, user + " " + getString(R.string.inviteUser_Subject) + " " + getString(R.string.app_name));
-                            intent.putExtra(Intent.EXTRA_TEXT, inviteText + "\n\n" + inviteURL);
-                            startActivity(Intent.createChooser(intent, getString(R.string.invite_contact)));
-                            overridePendingTransition(R.animator.fade_in, R.animator.fade_out);
-                        });
-                builder.setNegativeButton(R.string.cancel, null);
-                builder.create().show();
-            }
+        if (!xmppConnectionService.multipleAccounts()) {
+            consumer.accept(xmppConnectionService.getAccounts().get(0));
+            return;
         }
-    }
-
-    private boolean selectAccountToStartEasyInvite() {
-        final List<Account> accounts = EasyOnboardingInvite.getSupportingAccounts(this.xmppConnectionService);
-        if (accounts.size() == 0) {
-            //This can technically happen if opening the menu item races with accounts reconnecting or something
-            //ToastCompat.makeText(this, R.string.no_active_accounts_support_this, ToastCompat.LENGTH_LONG).show();
-            Log.d(Config.LOGTAG,"No active accounts support this");
-            return false;
-        } else if (accounts.size() == 1) {
-            openEasyInviteScreen(accounts.get(0));
-        } else {
-            final AtomicReference<Account> selectedAccount = new AtomicReference<>(accounts.get(0));
-            final androidx.appcompat.app.AlertDialog.Builder alertDialogBuilder = new androidx.appcompat.app.AlertDialog.Builder(this);
-            alertDialogBuilder.setTitle(R.string.choose_account);
-            final String[] asStrings = Collections2.transform(accounts, a -> a.getJid().asBareJid().toEscapedString()).toArray(new String[0]);
-            alertDialogBuilder.setSingleChoiceItems(asStrings, 0, (dialog, which) -> selectedAccount.set(accounts.get(which)));
-            alertDialogBuilder.setNegativeButton(R.string.cancel, null);
-            alertDialogBuilder.setPositiveButton(R.string.ok, (dialog, which) -> openEasyInviteScreen(selectedAccount.get()));
-            alertDialogBuilder.create().show();
-        }
-        return true;
-    }
-
-    private void openEasyInviteScreen(final Account account) {
-        EasyOnboardingInviteActivity.launch(account, this);
-    }
-
-    private class getAdHocInviteUri extends AsyncTask<XmppConnection, Account, String> {
-
-        private XmppConnection connection;
-        private Account account;
-
-        public getAdHocInviteUri(XmppConnection c, Account a) {
-            this.connection = c;
-            this.account = a;
-        }
-
-        @Override
-        protected void onPreExecute() {
-            super.onPreExecute();
-        }
-
-        @Override
-        protected String doInBackground(XmppConnection... params) {
-            String uri = null;
-            if (this.connection != null) {
-                XmppConnection.Features features = this.connection.getFeatures();
-                if (features != null && features.adhocinvite) {
-                    int i = 0;
-                    uri = this.connection.getAdHocInviteUrl(Jid.ofDomain(this.account.getJid().getDomain()));
-                    try {
-                        while (uri == null && i++ < 10) {
-                            uri = this.connection.getAdHocInviteUrl(Jid.ofDomain(this.account.getJid().getDomain()));
-                            Thread.sleep(1000);
-                        }
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    } finally {
-                        features.adhocinviteURI = null;
-                    }
+        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.chooce_account);
+        final View dialogView = this.getLayoutInflater().inflate(R.layout.choose_account_dialog, null);
+        final Spinner spinner = dialogView.findViewById(R.id.account);
+        builder.setView(dialogView);
+        List<String> mActivatedAccounts = new ArrayList<>();
+        for (Account account : xmppConnectionService.getAccounts()) {
+            if (account.getStatus() != Account.State.DISABLED) {
+                if (Config.DOMAIN_LOCK != null) {
+                    mActivatedAccounts.add(account.getJid().getLocal());
+                } else {
+                    mActivatedAccounts.add(account.getJid().asBareJid().toString());
                 }
             }
-            return uri;
         }
+        StartConversationActivity.populateAccountSpinner(this, mActivatedAccounts, spinner);
+        builder.setPositiveButton(R.string.ok,
+                (dialog, id) -> {
+                    final String selection = spinner.getSelectedItem().toString();
+                    final Account account = xmppConnectionService.findAccountByJid(Jid.of(selection).asBareJid());
+                    if (account != null) {
+                        consumer.accept(account);
+                    }
+                });
+        builder.setNegativeButton(R.string.cancel, null);
+        builder.create().show();
+    }
 
-        @Override
-        protected void onPostExecute(String result) {
-            super.onPostExecute(result);
-        }
+    /**
+     * XEP-0401 5.4 account creation invitation ("invite to server"): execute
+     * {@code urn:xmpp:invite#create-account}. Only offered when the server advertises the command.
+     */
+    public void inviteToServer() {
+        pickAccount(account -> {
+            final XmppConnection connection = account.getXmppConnection();
+            if (connection == null || connection.getJidForCommand(Namespace.EASY_ONBOARDING_CREATE_ACCOUNT) == null) {
+                ToastCompat.makeText(this, R.string.server_does_not_support_account_invites, ToastCompat.LENGTH_LONG).show();
+                return;
+            }
+            EasyOnboardingInviteActivity.launch(account, this);
+        });
     }
 
     protected void shareLink(boolean http) {

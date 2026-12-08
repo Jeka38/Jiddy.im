@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.AutoCompleteTextView;
@@ -25,6 +26,8 @@ import eu.siacs.conversations.databinding.DialogJoinConferenceBinding;
 import eu.siacs.conversations.ui.adapter.KnownHostsAdapter;
 import eu.siacs.conversations.ui.interfaces.OnBackendConnected;
 import eu.siacs.conversations.ui.util.DelayedHintHelper;
+import eu.siacs.conversations.ui.util.QrCodeScan;
+import eu.siacs.conversations.xmpp.Jid;
 
 public class JoinConferenceDialog extends DialogFragment implements OnBackendConnected {
 
@@ -32,8 +35,11 @@ public class JoinConferenceDialog extends DialogFragment implements OnBackendCon
     private static final String PREFILLED_PASSWORD_KEY = "prefilled_password";
     private static final String ACCOUNTS_LIST_KEY = "activated_accounts_list";
     private static final String MULTIPLE_ACCOUNTS = "multiple_accounts_enabled";
+    private static final int REQUEST_SCAN_JID = 0x0a13;
+    private static final int REQUEST_SCAN_JID_PERMISSION = 0x0a14;
     private JoinConferenceDialogListener mListener;
     private KnownHostsAdapter knownHostsAdapter;
+    private DialogJoinConferenceBinding binding;
 
     public static JoinConferenceDialog newInstance(String prefilledJid, String password, List<String> accounts, boolean multipleAccounts) {
         JoinConferenceDialog dialog = new JoinConferenceDialog();
@@ -69,10 +75,13 @@ public class JoinConferenceDialog extends DialogFragment implements OnBackendCon
     public Dialog onCreateDialog(Bundle savedInstanceState) {
         final AlertDialog.Builder builder = new AlertDialog.Builder(getActivity());
         builder.setTitle(R.string.join_public_channel);
-        DialogJoinConferenceBinding binding = DataBindingUtil.inflate(getActivity().getLayoutInflater(), R.layout.dialog_join_conference, null, false);
+        this.binding = DataBindingUtil.inflate(getActivity().getLayoutInflater(), R.layout.dialog_join_conference, null, false);
+        final DialogJoinConferenceBinding binding = this.binding;
         DelayedHintHelper.setHint(R.string.channel_full_jid_example, binding.jid);
         this.knownHostsAdapter = new KnownHostsAdapter(getActivity(), R.layout.simple_list_item);
         binding.jid.setAdapter(knownHostsAdapter);
+        binding.accountJidLayout.setEndIconOnClickListener(
+                view -> QrCodeScan.scan(this, REQUEST_SCAN_JID, REQUEST_SCAN_JID_PERMISSION));
         String prefilledJid = getArguments().getString(PREFILLED_JID_KEY);
         if (prefilledJid != null) {
             binding.jid.append(prefilledJid);
@@ -96,6 +105,38 @@ public class JoinConferenceDialog extends DialogFragment implements OnBackendCon
             return true;
         });
         return dialog;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            final int requestCode,
+            @NonNull final String[] permissions,
+            @NonNull final int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_SCAN_JID_PERMISSION) {
+            QrCodeScan.onRequestPermissionsResult(
+                    this, REQUEST_SCAN_JID, REQUEST_SCAN_JID_PERMISSION, grantResults);
+        }
+    }
+
+    @Override
+    public void onActivityResult(final int requestCode, final int resultCode, final Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SCAN_JID) {
+            return;
+        }
+        final String scanned = QrCodeScan.scannedText(data);
+        if (scanned == null || binding == null) {
+            return;
+        }
+        final Jid jid = QrCodeScan.parseJid(scanned);
+        if (jid == null) {
+            binding.accountJidLayout.setError(getString(R.string.invalid_jid));
+            return;
+        }
+        binding.accountJidLayout.setError(null);
+        binding.jid.setText(jid.asBareJid().toString());
+        binding.jid.setSelection(binding.jid.getText().length());
     }
 
     @Override
