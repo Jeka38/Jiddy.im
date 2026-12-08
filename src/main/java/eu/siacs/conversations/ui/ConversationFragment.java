@@ -1881,7 +1881,6 @@ public class ConversationFragment extends XmppFragment
             final MenuItem menuVideoCall = menu.findItem(R.id.action_video_call);
             final MenuItem menuTogglePinned = menu.findItem(R.id.action_toggle_pinned);
             final MenuItem menuSettings = menu.findItem(R.id.action_settings);
-            final MenuItem menuInviteToChat = menu.findItem(R.id.action_invite_user);
             final MenuItem deleteCustomBg = menu.findItem(R.id.action_delete_custom_bg);
 
             if (conversation != null) {
@@ -1893,7 +1892,6 @@ public class ConversationFragment extends XmppFragment
                     menuOngoingCall.setVisible(false);
                     menuParticipants.setVisible(true);
                     menuSettings.setVisible(false);
-                    menuInviteToChat.setVisible(false);
                     menuMuji.setTitle(R.string.muji_join);
                     menuMuji.setVisible(conversation.getMode() == Conversation.MODE_MULTI);
                     menuWhiteboard.setVisible(false);
@@ -1926,7 +1924,6 @@ public class ConversationFragment extends XmppFragment
                     menuArchiveChat.setVisible(true);
                     menuLeaveGroup.setVisible(false);
                     menuSettings.setVisible(false);
-                    menuInviteToChat.setVisible(false);
                 }
                 try {
                     Fragment secondaryFragment = activity.getFragmentManager().findFragmentById(R.id.secondary_fragment);

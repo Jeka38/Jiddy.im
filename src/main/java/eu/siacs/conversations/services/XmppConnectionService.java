@@ -207,7 +207,7 @@ import eu.siacs.conversations.utils.ConversationsFileObserver;
 import eu.siacs.conversations.utils.FileUtils;
 import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.CryptoHelper;
-import eu.siacs.conversations.utils.EasyOnboardingInvite;
+import eu.siacs.conversations.utils.Invitation;
 import eu.siacs.conversations.utils.ExceptionHelper;
 import eu.siacs.conversations.utils.JidHelper;
 import eu.siacs.conversations.utils.MimeUtils;
@@ -241,6 +241,7 @@ import eu.siacs.conversations.xmpp.OnUpdateBlocklist;
 import eu.siacs.conversations.xmpp.XmppConnection;
 import eu.siacs.conversations.xmpp.chatstate.ChatState;
 import eu.siacs.conversations.xmpp.forms.Data;
+import eu.siacs.conversations.xmpp.forms.Field;
 import eu.siacs.conversations.xmpp.jingle.AbstractJingleConnection;
 import eu.siacs.conversations.xmpp.jingle.JingleConnectionManager;
 import eu.siacs.conversations.xmpp.jingle.JingleRtpConnection;
@@ -2739,41 +2740,138 @@ public class XmppConnectionService extends Service {
         sendMessage(message, true, false, delay);
     }
 
-    public void requestEasyOnboardingInvite(final Account account, final EasyOnboardingInvite.OnInviteRequested callback) {
+    /**
+     * Executes a XEP-0401 ad-hoc invitation command.
+     *
+     * <p>{@code urn:xmpp:invite#invite} (XEP-0401 5.1) completes immediately and returns a
+     * {@code urn:xmpp:invite#invitation} result form. {@code urn:xmpp:invite#create-account}
+     * (5.4) may first return a form asking for {@code username} and {@code roster-subscription};
+     * that form is answered with {@code action="complete"} and the command then returns the same
+     * invitation form. The invitation form carries {@code uri} (mandatory XEP-0379 URI),
+     * {@code landing-url} (optional) and {@code expire} (optional).
+     *
+     * @param options values for the {@code create-account} form; may be empty
+     */
+    public void requestInvitation(
+            final Account account,
+            final String node,
+            final Bundle options,
+            final Invitation.OnInvitationRequested callback) {
         final XmppConnection connection = account.getXmppConnection();
-        final Jid jid = connection == null ? null : connection.getJidForCommand(Namespace.EASY_ONBOARDING_INVITE);
-        if (jid == null) {
-            callback.inviteRequestFailed(getString(R.string.server_does_not_support_easy_onboarding_invites));
+        final Jid commandJid = connection == null ? null : connection.getJidForCommand(node);
+        if (commandJid == null) {
+            callback.onInvitationFailed(
+                    getString(R.string.server_does_not_support_easy_onboarding_invites));
             return;
         }
         final IqPacket request = new IqPacket(IqPacket.TYPE.SET);
-        request.setTo(jid);
+        request.setTo(commandJid);
         final Element command = request.addChild("command", Namespace.COMMANDS);
-        command.setAttribute("node", Namespace.EASY_ONBOARDING_INVITE);
+        command.setAttribute("node", node);
         command.setAttribute("action", "execute");
-        sendIqPacket(account, request, (a, response) -> {
-            if (response.getType() == IqPacket.TYPE.RESULT) {
-                final Element resultCommand = response.findChild("command", Namespace.COMMANDS);
-                final Element x = resultCommand == null ? null : resultCommand.findChild("x", Namespace.DATA);
-                if (x != null) {
-                    final Data data = Data.parse(x);
-                    final String uri = data.getValue("uri");
-                    final String landingUrl = data.getValue("landing-url");
-                    if (uri != null) {
-                        final EasyOnboardingInvite invite = new EasyOnboardingInvite(jid.getDomain().toEscapedString(), uri, landingUrl);
-                        callback.inviteRequested(invite);
+        sendIqPacket(
+                account,
+                request,
+                (a, response) -> handleInvitationCommand(a, commandJid, node, options, response, callback));
+    }
+
+    private void handleInvitationCommand(
+            final Account account,
+            final Jid commandJid,
+            final String node,
+            final Bundle options,
+            final IqPacket response,
+            final Invitation.OnInvitationRequested callback) {
+        if (response.getType() != IqPacket.TYPE.RESULT) {
+            if (response.getType() == IqPacket.TYPE.ERROR) {
+                callback.onInvitationFailed(IqParser.errorMessage(response));
+            } else {
+                callback.onInvitationFailed(getString(R.string.remote_server_timeout));
+            }
+            return;
+        }
+        final Element command = response.findChild("command", Namespace.COMMANDS);
+        if (command == null) {
+            callback.onInvitationFailed(getString(R.string.unable_to_parse_invite));
+            return;
+        }
+        final String domain = commandJid.getDomain().toEscapedString();
+        final Data form = Data.parse(command.findChild("x", Namespace.DATA));
+        final Invitation invitation = Invitation.parse(domain, form);
+        if (invitation != null) {
+            callback.onInvitation(invitation);
+            return;
+        }
+        if (form != null) {
+            // urn:xmpp:invite#create-account asks for the parameters first (XEP-0401 5.4)
+            submitInvitationForm(
+                    account,
+                    commandJid,
+                    node,
+                    command.getAttribute("sessionid"),
+                    options,
+                    form,
+                    callback);
+            return;
+        }
+        callback.onInvitationFailed(getString(R.string.unable_to_parse_invite));
+        Log.d(Config.LOGTAG, "unexpected invitation command result " + response);
+    }
+
+    private void submitInvitationForm(
+            final Account account,
+            final Jid commandJid,
+            final String node,
+            final String sessionId,
+            final Bundle options,
+            final Data form,
+            final Invitation.OnInvitationRequested callback) {
+        // XEP-0401 5.4 example 7: reply with the server's own form fields (so any hidden
+        // fields survive) plus the values the user picked. An empty username means the
+        // invitee picks the name themselves.
+        final Data submit = new Data();
+        submit.addChildren(form.getChildren());
+        final String username = options == null ? null : options.getString("username");
+        if (username != null) {
+            submit.put("username", username);
+        }
+        final boolean subscribe = options == null || options.getBoolean("roster-subscription", true);
+        submit.put("roster-subscription", subscribe ? "1" : "0");
+        submit.submit();
+        final IqPacket request = new IqPacket(IqPacket.TYPE.SET);
+        request.setTo(commandJid);
+        final Element command = request.addChild("command", Namespace.COMMANDS);
+        command.setAttribute("node", node);
+        if (sessionId != null) {
+            command.setAttribute("sessionid", sessionId);
+        }
+        command.setAttribute("action", "complete");
+        command.addChild(submit);
+        sendIqPacket(
+                account,
+                request,
+                (a, response) -> {
+                    if (response.getType() != IqPacket.TYPE.RESULT) {
+                        if (response.getType() == IqPacket.TYPE.ERROR) {
+                            callback.onInvitationFailed(IqParser.errorMessage(response));
+                        } else {
+                            callback.onInvitationFailed(getString(R.string.remote_server_timeout));
+                        }
                         return;
                     }
-                }
-                callback.inviteRequestFailed(getString(R.string.unable_to_parse_invite));
-                Log.d(Config.LOGTAG, response.toString());
-            } else if (response.getType() == IqPacket.TYPE.ERROR) {
-                callback.inviteRequestFailed(IqParser.errorMessage(response));
-            } else {
-                callback.inviteRequestFailed(getString(R.string.remote_server_timeout));
-            }
-        });
-
+                    final Element resultCommand = response.findChild("command", Namespace.COMMANDS);
+                    final Data resultForm = resultCommand == null
+                            ? null
+                            : Data.parse(resultCommand.findChild("x", Namespace.DATA));
+                    final Invitation invitation =
+                            Invitation.parse(commandJid.getDomain().toEscapedString(), resultForm);
+                    if (invitation != null) {
+                        callback.onInvitation(invitation);
+                    } else {
+                        callback.onInvitationFailed(getString(R.string.unable_to_parse_invite));
+                        Log.d(Config.LOGTAG, "unexpected invitation form result " + response);
+                    }
+                });
     }
 
     public void fetchRosterFromServer(final Account account) {

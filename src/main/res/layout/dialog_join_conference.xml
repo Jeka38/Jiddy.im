@@ -33,6 +33,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/xmpp_address"
+            app:endIconContentDescription="@string/scan_qr_code"
+            app:endIconDrawable="?attr/icon_scan_qr_code"
+            app:endIconMode="custom"
             app:errorTextAppearance="@style/TextAppearance.Conversations.Design.Error"
             app:hintTextAppearance="@style/TextAppearance.Conversations.Design.Hint">
 
@@ -44,7 +47,8 @@ android:fontFamily="notosansregular"
                 android:layout_height="wrap_content"
                 android:imeOptions="actionDone|flagNoExtractUi"
                 android:inputType="textEmailAddress"
-                android:padding="16dp" />
+                android:padding="16dp"
+                android:paddingEnd="48dp" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.materialswitch.MaterialSwitch

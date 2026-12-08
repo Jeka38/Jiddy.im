@@ -8,7 +8,6 @@ import android.text.TextWatcher;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.CompoundButton;
 
 import androidx.appcompat.app.AlertDialog;
@@ -20,7 +19,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 
-import de.monocles.mod.SignUpPage;
 import de.monocles.mod.services.ProviderService;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
@@ -194,13 +192,6 @@ public class MagicCreateActivity extends XmppActivity implements TextWatcher, Ad
             }
         });
         binding.username.addTextChangedListener(this);
-
-        Button SignUpButton = (Button) findViewById(R.id.activity_main_link);
-        SignUpButton.setOnClickListener(view -> {
-            Intent intent = new Intent(this, SignUpPage.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            startActivity(intent);
-        });
     }
 
     private String updateDomain() {

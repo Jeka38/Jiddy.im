@@ -80,6 +80,8 @@ import eu.siacs.conversations.ui.util.SoftKeyboardUtils;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.EasyOnboardingInvite;
+import eu.siacs.conversations.utils.Invitation;
+import eu.siacs.conversations.utils.ParsTokens;
 import eu.siacs.conversations.utils.MenuDoubleTabUtil;
 import eu.siacs.conversations.utils.Resolver;
 import eu.siacs.conversations.utils.SignupUtils;
@@ -805,11 +807,9 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
 
     @Override
     protected String getShareableUri(boolean http) {
-        if (mAccount != null) {
-            return http ? mAccount.getShareableLink() : mAccount.getShareableUri();
-        } else {
-            return null;
-        }
+        // Never hand out a hard coded landing page: the HTTP variant is produced by
+        // shareInviteLink() from the server's XEP-0401 invitation.
+        return mAccount != null ? mAccount.getShareableUri() : null;
     }
 
     @Override
@@ -1194,7 +1194,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 shareBarcode();
                 break;
             case R.id.action_share_http:
-                shareLink(true);
+                shareInviteLink();
                 break;
             case R.id.action_share_uri:
                 shareLink(false);
@@ -1261,6 +1261,53 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         } else {
             this.showInstallPgpDialog();
         }
+    }
+
+    /**
+     * XEP-0401 5.1 / XEP-0379: share a landing page for this account. The URL comes from the
+     * server's {@code urn:xmpp:invite#invite} command (landing-url, falling back to the XMPP URI);
+     * when the server has no such command a locally minted PARS URI is shared instead. There is
+     * deliberately no hard coded landing page.
+     */
+    private void shareInviteLink() {
+        if (mAccount == null) {
+            return;
+        }
+        final Account account = mAccount;
+        final Invitation.OnInvitationRequested callback = new Invitation.OnInvitationRequested() {
+            @Override
+            public void onInvitation(final Invitation invitation) {
+                runOnUiThread(() -> {
+                    final Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType("text/plain");
+                    intent.putExtra(Intent.EXTRA_TEXT, invitation.getShareableLink());
+                    startActivity(Intent.createChooser(
+                            intent, getText(R.string.share_uri_with)));
+                    overridePendingTransition(R.animator.fade_in, R.animator.fade_out);
+                });
+            }
+
+            @Override
+            public void onInvitationFailed(final String message) {
+                runOnUiThread(() -> {
+                    final String token = ParsTokens.issue(EditAccountActivity.this,
+                            account.getDisplayName());
+                    final String uri = ParsTokens.invitationUri(
+                            account.getJid(), token, account.getDisplayName());
+                    final Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType("text/plain");
+                    intent.putExtra(Intent.EXTRA_TEXT, uri);
+                    startActivity(Intent.createChooser(
+                            intent, getText(R.string.share_uri_with)));
+                    overridePendingTransition(R.animator.fade_in, R.animator.fade_out);
+                });
+            }
+        };
+        xmppConnectionService.requestInvitation(
+                account,
+                eu.siacs.conversations.xml.Namespace.EASY_ONBOARDING_INVITE,
+                new android.os.Bundle(),
+                callback);
     }
 
     private void shareBarcode() {

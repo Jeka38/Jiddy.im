@@ -780,7 +780,7 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
         final MenuItem qrCodeScanMenuItem = menu.findItem(R.id.action_scan_qr_code);
-        final MenuItem inviteUser = menu.findItem(R.id.action_invite_user);
+        final MenuItem inviteToServer = menu.findItem(R.id.action_invite_to_server);
         final MenuItem markAllChatsAsRead = menu.findItem(R.id.action_mark_all_chats_as_read);
         final MenuItem latestMention = menu.findItem(R.id.action_latest_mention);
         if (qrCodeScanMenuItem != null) {
@@ -796,11 +796,11 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
         if (xmppConnectionServiceBound && xmppConnectionService.getAccounts().size() > 0) {
             final Fragment mainFragment = getFragmentManager().findFragmentById(R.id.main_fragment);
             final boolean isChatsTab = mainFragment instanceof ConversationsOverviewFragment;
-            if (inviteUser != null) inviteUser.setVisible(isChatsTab);
+            if (inviteToServer != null) inviteToServer.setVisible(isChatsTab);
             if (markAllChatsAsRead != null) markAllChatsAsRead.setVisible(isChatsTab && xmppConnectionService.getConversations().stream().anyMatch(c -> c.unreadCount() > 0));
             if (latestMention != null) latestMention.setVisible(xmppConnectionService.getLatestUnreadMention() != null);
         } else {
-            if (inviteUser != null) inviteUser.setVisible(false);
+            if (inviteToServer != null) inviteToServer.setVisible(false);
             if (markAllChatsAsRead != null) markAllChatsAsRead.setVisible(false);
             if (latestMention != null) latestMention.setVisible(false);
         }
@@ -1011,8 +1011,8 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
                 intent.putExtra(SearchActivity.EXTRA_CONVERSATION_UUID, conversation.getUuid());
                 startActivity(intent);
                 return true;
-            case R.id.action_invite_user:
-                inviteUser();
+            case R.id.action_invite_to_server:
+                inviteToServer();
                 break;
             case R.id.action_mark_all_chats_as_read:
                 markAllChatsAsRead();

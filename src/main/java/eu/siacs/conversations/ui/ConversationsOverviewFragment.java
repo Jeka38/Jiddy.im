@@ -57,7 +57,6 @@ import static androidx.recyclerview.widget.ItemTouchHelper.RIGHT;
 import static eu.siacs.conversations.ui.ConversationsActivity.bottomNavigationView;
 import static eu.siacs.conversations.ui.SettingsActivity.HIDE_YOU_ARE_NOT_PARTICIPATING;
 
-import android.app.AlertDialog;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.widget.Toast;
@@ -65,14 +64,11 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.snackbar.Snackbar;
-import com.google.common.collect.Collections2;
-import java.util.concurrent.atomic.AtomicReference;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Conversational;
 import eu.siacs.conversations.ui.interfaces.OnConversationArchived;
 import eu.siacs.conversations.ui.util.StyledAttributes;
 import eu.siacs.conversations.utils.AccountUtils;
-import eu.siacs.conversations.utils.EasyOnboardingInvite;
 import eu.siacs.conversations.utils.ThemeHelper;
 import android.view.ContextMenu;
 import android.widget.AdapterView.AdapterContextMenuInfo;
@@ -597,29 +593,6 @@ public class ConversationsOverviewFragment extends XmppFragment {
     public Animator onCreateAnimator(int transit, boolean enter, int nextAnim) {
         int animator = enter ? R.animator.fade_left_in : R.animator.fade_left_out;
         return AnimatorInflater.loadAnimator(getActivity(), animator);
-    }
-
-    private void selectAccountToStartEasyInvite() {
-        final List<Account> accounts = EasyOnboardingInvite.getSupportingAccounts(activity.xmppConnectionService);
-        if (accounts.size() == 0) {
-            //This can technically happen if opening the menu item races with accounts reconnecting or something
-            Toast.makeText(getActivity(), R.string.no_active_accounts_support_this, Toast.LENGTH_LONG).show();
-        } else if (accounts.size() == 1) {
-            openEasyInviteScreen(accounts.get(0));
-        } else {
-            final AtomicReference<Account> selectedAccount = new AtomicReference<>(accounts.get(0));
-            final AlertDialog.Builder alertDialogBuilder = new AlertDialog.Builder(activity);
-            alertDialogBuilder.setTitle(R.string.choose_account);
-            final String[] asStrings = Collections2.transform(accounts, a -> a.getJid().asBareJid().toEscapedString()).toArray(new String[0]);
-            alertDialogBuilder.setSingleChoiceItems(asStrings, 0, (dialog, which) -> selectedAccount.set(accounts.get(which)));
-            alertDialogBuilder.setNegativeButton(R.string.cancel, null);
-            alertDialogBuilder.setPositiveButton(R.string.ok, (dialog, which) -> openEasyInviteScreen(selectedAccount.get()));
-            alertDialogBuilder.create().show();
-        }
-    }
-
-    private void openEasyInviteScreen(final Account account) {
-        EasyOnboardingInviteActivity.launch(account, activity);
     }
 
     @Override

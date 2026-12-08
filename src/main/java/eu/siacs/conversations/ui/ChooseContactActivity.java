@@ -410,7 +410,7 @@ public class ChooseContactActivity extends AbstractSearchableListItemActivity im
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent intent) {
-        super.onActivityResult(requestCode, requestCode, intent);
+        super.onActivityResult(requestCode, resultCode, intent);
         ActivityResult activityResult = ActivityResult.of(requestCode, resultCode, intent);
         if (xmppConnectionService != null) {
             handleActivityResult(activityResult);
