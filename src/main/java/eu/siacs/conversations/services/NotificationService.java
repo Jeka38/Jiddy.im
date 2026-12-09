@@ -1158,6 +1158,38 @@ public class NotificationService {
         }
     }
 
+    /**
+     * Drops messages that are no longer unread from the pending notification stack. Messages can
+     * become read without the chat being closed here — most importantly through XEP-0490 display
+     * state, i.e. because they were read in another client. Without this, such a message (and its
+     * mention highlight) would stay in the notification even though the MDS cursor already moved
+     * past it.
+     */
+    public void pruneReadMessages(final Conversation conversation) {
+        synchronized (notifications) {
+            final ArrayList<Message> messages = notifications.get(conversation.getUuid());
+            if (messages == null) {
+                return;
+            }
+            final Iterator<Message> iterator = messages.iterator();
+            boolean removed = false;
+            while (iterator.hasNext()) {
+                if (iterator.next().isRead()) {
+                    iterator.remove();
+                    removed = true;
+                }
+            }
+            if (!removed) {
+                return;
+            }
+            if (messages.isEmpty()) {
+                notifications.remove(conversation.getUuid());
+                cancel(conversation.getUuid(), NOTIFICATION_ID);
+            }
+            updateNotification(false);
+        }
+    }
+
     public void clearMissedCall(final Message message) {
         synchronized (mMissedCalls) {
             final Iterator<Map.Entry<Conversational, MissedCallsInfo>> iterator = mMissedCalls.entrySet().iterator();
