@@ -3249,9 +3249,13 @@ public class XmppConnectionService extends Service {
     }
 
     private static boolean isDismissNotification(final Message message) {
+        // Only a newer incoming message keeps the conversation notification alive. The loop used
+        // to test the anchor message itself instead of its successors, which made every MDS
+        // update (anchors are always received messages) keep the notification on screen even
+        // though everything up to the anchor had just been read, possibly on another device.
         Message next = message.next();
         while (next != null) {
-            if (message.getStatus() == Message.STATUS_RECEIVED) {
+            if (next.getStatus() == Message.STATUS_RECEIVED) {
                 return false;
             }
             next = next.next();
@@ -3600,11 +3604,13 @@ public class XmppConnectionService extends Service {
     private void restoreMessages(Conversation conversation) {
         conversation.addAll(0, databaseBackend.getMessages(conversation, Config.PAGE_SIZE));
         conversation.findUnsentTextMessages(message -> markMessage(message, Message.STATUS_WAITING));
-        conversation.findUnreadMessagesAndCalls(mNotificationService::pushFromBacklog);
         // The MDS cursor is kept in the conversation attributes: MDS is fetched early in onBind,
         // long before the messages are restored, and the anchor may only be on a later page.
+        // Apply it before pushing backlog notifications: a message that was already displayed in
+        // another client must not resurface as unread or as a notification (mentions included).
         conversation.restorePersistedDisplayState();
         applyDisplayState(conversation);
+        conversation.findUnreadMessagesAndCalls(mNotificationService::pushFromBacklog);
         applyPendingMds(conversation);
     }
 
@@ -7047,6 +7053,10 @@ public class XmppConnectionService extends Service {
                 }
             };
             mDatabaseWriterExecutor.execute(runnable);
+            // Messages can become read through MDS (read on another device) while a notification
+            // for this conversation is still on screen; drop the ones that are no longer unread
+            // so they do not show up again, mentions included.
+            mNotificationService.pruneReadMessages(conversation);
             // Only a real read-state change needs a UI update. Refreshing unconditionally made
             // the fragment repost its read event, which called back into markRead with nothing
             // left to mark and refreshed again: an endless UI <-> service loop that rebound the
