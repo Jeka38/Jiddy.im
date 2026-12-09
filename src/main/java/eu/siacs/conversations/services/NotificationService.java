@@ -36,6 +36,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 import com.google.common.collect.ImmutableMap;
 
 
@@ -598,6 +599,10 @@ public class NotificationService {
             Log.d(Config.LOGTAG, "skipping backlog notification for not yet attached conversation");
             return;
         }
+        if (message.isRead()) {
+            // the display state may have been applied between the unread scan and this call
+            return;
+        }
         if (notifyMessage(message)) {
             synchronized (notifications) {
                 getBacklogMessageCounter((Conversation) message.getConversation()).incrementAndGet();
@@ -1082,6 +1087,12 @@ public class NotificationService {
     }
 
     private void pushNow(final Message message) {
+        if (message.isRead()) {
+            // Already displayed somewhere else (XEP-0490) or read before the notification was
+            // built; an already-read message must never (re)appear as a notification.
+            Log.d(Config.LOGTAG, "not notifying for an already read message");
+            return;
+        }
         if (message.getType() != Message.TYPE_STATUS) {
             mXmppConnectionService.updateUnreadCountBadge();
         }
@@ -1139,6 +1150,12 @@ public class NotificationService {
         synchronized (notifications) {
             for (ArrayList<Message> messages : notifications.values()) {
                 markAsReadIfHasDirectReply(messages);
+            }
+            // Cancel the per-conversation children as well. Updating the summary alone left them
+            // on screen forever (they are only ever cancelled for a known conversation), so a
+            // message that was read could keep hanging in the notification shade.
+            for (final String tag : new ArrayList<>(notifications.keySet())) {
+                cancel(tag, NOTIFICATION_ID);
             }
             notifications.clear();
             updateNotification(false);
@@ -1271,7 +1288,65 @@ public class NotificationService {
         updateNotification(notify, conversations, false);
     }
 
+    /**
+     * Removes read messages from the pending stack and cancels the per-conversation notification
+     * of entries that became empty. This is a safety net in front of every rebuild: a message that
+     * is no longer unread must never be shown again, no matter which code path marked it read
+     * (XEP-0490 display state from another device, catch-up, "mark as read" from a notification).
+     * Must be called while holding the {@code notifications} lock.
+     */
+    private void dropReadMessagesLocked() {
+        final Iterator<Map.Entry<String, ArrayList<Message>>> entries = notifications.entrySet().iterator();
+        while (entries.hasNext()) {
+            final Map.Entry<String, ArrayList<Message>> entry = entries.next();
+            final Iterator<Message> messages = entry.getValue().iterator();
+            while (messages.hasNext()) {
+                if (messages.next().isRead()) {
+                    messages.remove();
+                }
+            }
+            if (entry.getValue().isEmpty()) {
+                entries.remove();
+                cancel(entry.getKey(), NOTIFICATION_ID);
+            }
+        }
+    }
+
+    /**
+     * Cancels per-conversation notifications that have no entry in the pending stack anymore.
+     * Without this an orphaned child (for example after a conversation was removed or cleared
+     * while the app was restarted) stayed in the shade and came back on every rebuild.
+     * Must be called while holding the {@code notifications} lock.
+     */
+    private void cancelOrphanedMessageNotificationsLocked() {
+        final NotificationManager notificationManager =
+                mXmppConnectionService.getSystemService(NotificationManager.class);
+        if (notificationManager == null) {
+            return;
+        }
+        final StatusBarNotification[] active;
+        try {
+            active = notificationManager.getActiveNotifications();
+        } catch (RuntimeException e) {
+            return;
+        }
+        for (final StatusBarNotification sbn : active) {
+            final String tag = sbn.getTag();
+            if (sbn.getId() == NOTIFICATION_ID && tag != null && !notifications.containsKey(tag)) {
+                cancel(tag, NOTIFICATION_ID);
+            }
+        }
+    }
+
     private void updateNotification(final boolean notify, final List<String> conversations, final boolean summaryOnly) {
+        synchronized (notifications) {
+            dropReadMessagesLocked();
+            cancelOrphanedMessageNotificationsLocked();
+            updateNotificationLocked(notify, conversations, summaryOnly);
+        }
+    }
+
+    private void updateNotificationLocked(final boolean notify, final List<String> conversations, final boolean summaryOnly) {
         final SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(mXmppConnectionService);
         final boolean notifyOnlyOneChild = notify && conversations != null && conversations.size() == 1; //if this check is changed to > 0 catchup messages will create one notification per conversation
         if (notifications.size() == 0) {

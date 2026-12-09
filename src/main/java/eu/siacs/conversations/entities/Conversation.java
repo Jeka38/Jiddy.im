@@ -217,6 +217,8 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     private String mLastReceivedOtrMessageId = null;
     private String mFirstMamReference = null;
     private String displayState = null;
+    /** timestamp of the message {@link #displayState} points at; -1 until it is resolved */
+    private long displayStateTimestamp = -1;
     protected int mCurrentTab = -1;
     protected ConversationPagerAdapter pagerAdapter = new ConversationPagerAdapter();
     protected Element thread = null;
@@ -2279,6 +2281,7 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
 
     public void setDisplayState(final String stanzaId) {
         this.displayState = stanzaId;
+        this.displayStateTimestamp = -1;
     }
 
     /**
@@ -2288,6 +2291,7 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
      */
     public void setPersistedDisplayState(final String stanzaId) {
         this.displayState = stanzaId;
+        this.displayStateTimestamp = -1;
         setAttribute(ATTRIBUTE_DISPLAY_STATE, stanzaId);
     }
 
@@ -2300,11 +2304,26 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
             return false;
         }
         this.displayState = persisted;
+        this.displayStateTimestamp = -1;
         return true;
     }
 
     public String getDisplayState() {
         return this.displayState;
+    }
+
+    /**
+     * Timestamp of the message the MDS cursor currently points at, or {@code -1} if the anchor has
+     * not been resolved yet. Messages that arrive after the cursor was applied (catch-up) can be
+     * older than the anchor; they were already displayed on another device and must not resurface
+     * as unread or as a notification.
+     */
+    public long getDisplayStateTimestamp() {
+        return this.displayStateTimestamp;
+    }
+
+    public void setDisplayStateTimestamp(final long timestamp) {
+        this.displayStateTimestamp = timestamp;
     }
 
     public interface OnMessageFound {

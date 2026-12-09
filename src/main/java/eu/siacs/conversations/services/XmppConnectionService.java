@@ -3077,6 +3077,7 @@ public class XmppConnectionService extends Service {
             synchronized (mdsFetchRequested) {
                 mdsFetchRequested.remove(conversation.getUuid() + "/" + stanzaId);
             }
+            conversation.setDisplayStateTimestamp(message.getTimeSent());
             markReadUpTo(conversation, message);
             return;
         }
@@ -3092,6 +3093,7 @@ public class XmppConnectionService extends Service {
                 synchronized (mdsFetchRequested) {
                     mdsFetchRequested.remove(conversation.getUuid() + "/" + stanzaId);
                 }
+                conversation.setDisplayStateTimestamp(archived.getTimeSent());
                 markReadUpTo(conversation, archived);
             } else {
                 logMds(conversation.getJid().asBareJid()
@@ -3226,7 +3228,20 @@ public class XmppConnectionService extends Service {
             synchronized (mdsFetchRequested) {
                 mdsFetchRequested.remove(conversation.getUuid() + "/" + displayState);
             }
+            conversation.setDisplayStateTimestamp(message.getTimeSent());
             markReadUpTo(conversation, message);
+            return true;
+        }
+        // Catch-up can deliver messages that are older than the cursor after the cursor was
+        // applied. They were already displayed on another device (XEP-0490), so keeping them
+        // unread would (re)post a notification for a message the user has already read there.
+        final long anchorTimestamp = conversation.getDisplayStateTimestamp();
+        if (anchorTimestamp >= 0
+                && message.getStatus() == Message.STATUS_RECEIVED
+                && message.getTimeSent() < anchorTimestamp) {
+            logMds(conversation.getJid().asBareJid()
+                    + ": message " + message.getServerMsgId() + " is older than the anchor, marking read");
+            message.markRead();
             return true;
         }
         return false;
