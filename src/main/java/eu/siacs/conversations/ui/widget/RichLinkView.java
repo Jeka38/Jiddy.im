@@ -148,6 +148,17 @@ public class RichLinkView extends RelativeLayout {
         richLinkListener = richLinkListener1;
     }
 
+    /**
+     * Forwards a long click listener to the card itself. The inner layout owns the tap listener,
+     * so a listener set on this view would never fire (a tap opens the link on release).
+     */
+    public void setContentOnLongClickListener(View.OnLongClickListener listener) {
+        final LinearLayout layout = findLinearLayoutChild();
+        if (layout != null) {
+            layout.setOnLongClickListener(listener);
+        }
+    }
+
     protected LinearLayout findLinearLayoutChild() {
         if (getChildCount() > 0 && getChildAt(0) instanceof LinearLayout) {
             return (LinearLayout) getChildAt(0);

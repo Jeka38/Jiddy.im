@@ -1863,6 +1863,11 @@ public class ConversationFragment extends XmppFragment
 
     @Override
     public void onCreateOptionsMenu(Menu menu, MenuInflater menuInflater) {
+        // The fragment can lose its activity while the toolbar (re)creates the options menu,
+        // e.g. when the conversation is closed quickly after it was opened.
+        if (activity == null) {
+            return;
+        }
         if (activity != null) {
             mOptionsMenu = menu;
             boolean hasAttachments = mediaPreviewAdapter != null && mediaPreviewAdapter.hasAttachments();

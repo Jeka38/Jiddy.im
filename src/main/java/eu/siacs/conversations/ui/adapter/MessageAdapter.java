@@ -38,6 +38,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.text.Editable;
+import android.text.Layout;
 import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
@@ -51,7 +52,6 @@ import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -84,7 +84,6 @@ import com.bumptech.glide.load.DataSource;
 import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
-import com.daimajia.swipe.SwipeLayout;
 import com.google.common.base.Strings;
 
 import okhttp3.HttpUrl;
@@ -105,6 +104,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import de.monocles.mod.BobTransfer;
+import de.monocles.mod.SwipeToQuoteLayout;
 import de.monocles.mod.Util;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
@@ -220,6 +220,46 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         for (View view : views) {
             if (view != null) view.setOnClickListener(null);
         }
+    }
+
+    /**
+     * Attaches the message menu to a media preview child. A null click listener only adds the
+     * long click: adding a click listener would make the preview clickable and steal taps from
+     * the view underneath it.
+     */
+    private static void wirePreview(final View preview,
+                                    final View.OnClickListener clickListener,
+                                    final View.OnLongClickListener longClickListener) {
+        if (preview == null) {
+            return;
+        }
+        if (clickListener != null) {
+            preview.setOnClickListener(clickListener);
+        }
+        if (longClickListener != null) {
+            preview.setOnLongClickListener(longClickListener);
+        }
+    }
+
+    /**
+     * Whether a touch position inside a text view lies on a clickable span (a URL or the
+     * "show more"/"show less" span of {@code ReadMoreTextView}). Mirrors the hit testing of
+     * {@code LinkMovementMethod} so a span tap never opens the context menu as well.
+     */
+    private static boolean isTouchOnClickableSpan(final TextView textView, final float x, final float y) {
+        final CharSequence text = textView.getText();
+        final Layout layout = textView.getLayout();
+        if (!(text instanceof Spanned) || layout == null || layout.getLineCount() == 0) {
+            return false;
+        }
+        final int localX = (int) (x - textView.getTotalPaddingLeft() + textView.getScrollX());
+        final int localY = (int) (y - textView.getTotalPaddingTop() + textView.getScrollY());
+        if (localY < 0 || localY > layout.getHeight()) {
+            return false;
+        }
+        final int line = layout.getLineForVertical(localY);
+        final int offset = layout.getOffsetForHorizontal(line, localX);
+        return ((Spanned) text).getSpans(offset, offset, ClickableSpan.class).length > 0;
     }
 
     public void flagDisableInputs() {
@@ -2260,15 +2300,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         resetClickListener(viewHolder.message_box, viewHolder.messageBody);
 
-        final boolean[] swipeInProgress = {false};
-        final float[] maxSwipeProgress = {0f};
-        final boolean[] thresholdReached = {false};
         final View.OnClickListener messageContextClickListener = v -> {
-            if (swipeInProgress[0] || maxSwipeProgress[0] > 0f) {
-                swipeInProgress[0] = false;
-                maxSwipeProgress[0] = 0f;
-                return;
-            }
             if (mConversationFragment != null) {
                 mConversationFragment.showMessageContextMenu(v, message);
             } else if (MessageAdapter.this.mOnMessageBoxClickedListener != null) {
@@ -2277,7 +2309,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         };
         view.setOnClickListener(messageContextClickListener);
         viewHolder.message_box.setOnClickListener(messageContextClickListener);
-        viewHolder.messageBody.setOnClickListener(messageContextClickListener);
 
         final View.OnLongClickListener messageContextLongClickListener = v -> {
             if (mConversationFragment != null) {
@@ -2287,7 +2318,49 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         };
         view.setOnLongClickListener(messageContextLongClickListener);
         viewHolder.message_box.setOnLongClickListener(messageContextLongClickListener);
-        viewHolder.messageBody.setOnLongClickListener(messageContextLongClickListener);
+
+        // A movement method makes the text view clickable, so taps on the text are consumed by
+        // the view itself and never reach the bubble. Attach the menu there, but skip taps that
+        // land on a clickable span (a URL or the "show more"/"show less" span) - following the
+        // link and opening the menu at the same time was the old conflict.
+        if (viewHolder.messageBody != null) {
+            final TextView body = viewHolder.messageBody;
+            // The flag has to be computed on ACTION_DOWN: following a link (or toggling the
+            // "show more" span) replaces the text and its layout before the click callback runs.
+            final boolean[] bodyDownOnSpan = new boolean[1];
+            body.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    bodyDownOnSpan[0] = isTouchOnClickableSpan(body, event.getX(), event.getY());
+                }
+                return false;
+            });
+            body.setOnClickListener(v -> {
+                if (!bodyDownOnSpan[0]) {
+                    messageContextClickListener.onClick(v);
+                }
+            });
+            body.setOnLongClickListener(v -> {
+                if (bodyDownOnSpan[0]) {
+                    return false;
+                }
+                return messageContextLongClickListener.onLongClick(v);
+            });
+        }
+
+        // Previews (photo/video, audio, link card) either swallow the long press themselves or
+        // cover the whole bubble, so the menu used to be reachable only on the thin rim of the
+        // bubble. Wire the menu to the previews; a tap keeps its own action where there is one
+        // (open a photo, play/pause or seek an audio message), and a long press always quotes.
+        wirePreview(viewHolder.images, messageContextClickListener, messageContextLongClickListener);
+        wirePreview(viewHolder.audioPlayer, messageContextClickListener, messageContextLongClickListener);
+        wirePreview(viewHolder.play_button, null, messageContextLongClickListener);
+        if (viewHolder.image != null) {
+            viewHolder.image.setOnLongClickListener(messageContextLongClickListener);
+        }
+        if (viewHolder.richlinkview != null) {
+            viewHolder.richlinkview.setOnLongClickListener(messageContextLongClickListener);
+            viewHolder.richlinkview.setContentOnLongClickListener(messageContextLongClickListener);
+        }
 
         viewHolder.contact_picture.setOnClickListener(v -> {
             if (viewHolder.longPressHandled) {
@@ -2299,90 +2372,13 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             }
         });
 
-
-
-
-        SwipeLayout swipeLayout = view.findViewById(R.id.layout_swipe);
-        swipeLayout.setOnClickListener(messageContextClickListener);
-        swipeLayout.setOnLongClickListener(messageContextLongClickListener);
-
-        ViewGroup bottomWrapper = view.findViewById(R.id.bottom_wrapper);
-        ImageView swipeArrow = view.findViewById(R.id.swipe_arrow);
-
-        swipeLayout.setShowMode(SwipeLayout.ShowMode.PullOut);
-
-        swipeLayout.addDrag(SwipeLayout.DragEdge.Right, bottomWrapper);
-
-        swipeLayout.addSwipeListener(new SwipeLayout.SwipeListener() {
-            @Override
-            public void onClose(SwipeLayout layout) {
-                swipeLayout.refreshDrawableState();
-                swipeLayout.clearAnimation();
-                swipeArrow.setVisibility(View.GONE);
-                swipeInProgress[0] = false;
-                maxSwipeProgress[0] = 0f;
-                thresholdReached[0] = false;
-            }
-
-            @Override
-            public void onUpdate(SwipeLayout layout, int leftOffset, int topOffset) {
-                float absOffset = Math.abs((float) leftOffset);
-                float progress = absOffset / Math.max(1, layout.getWidth());
-                swipeInProgress[0] = progress > 0.03f;
-                maxSwipeProgress[0] = Math.max(maxSwipeProgress[0], progress);
-
-                if (swipeInProgress[0] && swipeArrow.getVisibility() != View.VISIBLE) {
-                    swipeArrow.setVisibility(View.VISIBLE);
-                }
-
-                float threshold = 64 * layout.getContext().getResources().getDisplayMetrics().density;
-                if (absOffset >= threshold) {
-                    if (!thresholdReached[0]) {
-                        swipeLayout.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        thresholdReached[0] = true;
-                    }
-                    swipeArrow.setAlpha(1.0f);
-                    swipeArrow.setScaleX(1.2f);
-                    swipeArrow.setScaleY(1.2f);
-                } else {
-                    thresholdReached[0] = false;
-                    swipeArrow.setAlpha(Math.min(1.0f, absOffset / threshold));
-                    swipeArrow.setScaleX(1.0f);
-                    swipeArrow.setScaleY(1.0f);
-                }
-            }
-
-            @Override
-            public void onStartOpen(SwipeLayout layout) {
-                swipeLayout.setClickToClose(true);
-                swipeArrow.setVisibility(View.VISIBLE);
-                swipeArrow.setAlpha(0.5f);
-                swipeInProgress[0] = true;
-            }
-
-            @Override
-            public void onOpen(SwipeLayout layout) {
-                swipeLayout.refreshDrawableState();
-                swipeArrow.setAlpha(1f);
-            }
-
-            @Override
-            public void onStartClose(SwipeLayout layout) {
-            }
-
-            @Override
-            public void onHandRelease(SwipeLayout layout, float xvel, float yvel) {
-                swipeLayout.refreshDrawableState();
-                if (thresholdReached[0] && mOnMessageBoxSwipedListener != null) {
+        if (view instanceof SwipeToQuoteLayout) {
+            ((SwipeToQuoteLayout) view).setOnSwipeToQuoteListener(() -> {
+                if (mOnMessageBoxSwipedListener != null) {
                     mOnMessageBoxSwipedListener.onContactPictureClicked(message);
                 }
-                swipeLayout.close(true);
-                swipeArrow.setVisibility(View.GONE);
-                swipeInProgress[0] = false;
-                maxSwipeProgress[0] = 0f;
-                thresholdReached[0] = false;
-            }
-        });
+            });
+        }
 
         final Transferable transferable = message.getTransferable();
         final boolean unInitiatedButKnownSize = MessageUtils.unInitiatedButKnownSize(message);
