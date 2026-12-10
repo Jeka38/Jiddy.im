@@ -706,10 +706,12 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     /**
      * Stores the outgoing body and the XEP-0394 {@code <markup/>} describing its styling.
      *
-     * <p>The styling directives ({@code _}, {@code *}, {@code ~}, {@code `} and the {@code ```} fences)
-     * are <em>stripped from the body</em> — the recipient should read clean text — and the ranges they
-     * covered are written into the markup, so a client that renders markup still shows the emphasis.
-     * Quotation markers ({@code >}) are kept: they are meaningful context, not decoration.
+     * <p>Only the {@code ```} fence lines of an authored code block are removed from the body: they
+     * are editor syntax, not content, since a preformatted block is conveyed by {@code <markup/>}
+     * alone ({@code Message.getRawBody()} is what goes on the wire). Every other styling directive
+     * ({@code _}, {@code *}, {@code ~}, {@code `} and {@code >}) is kept <em>as typed</em>, so a
+     * message like {@code _ver Eugene_K} arrives as exactly that text — we do not silently delete
+     * characters the user wrote, and a client that does not style still reads the same string.
      */
     private synchronized void applySource(@Nullable final String source) {
         if (source == null) {
@@ -719,19 +721,10 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         }
         final List<Object> parsed = MessageStyling.parse(source);
 
-        // every character a styling directive occupies is dropped from the body
+        // only the ``` fence lines of an authored code block are dropped from the body
         final boolean[] dropped = new boolean[source.length()];
         for (final Object item : parsed) {
-            if (item instanceof MessageStyling.Span) {
-                final MessageStyling.Span span = (MessageStyling.Span) item;
-                // drop the whole marker run on both sides (a run may be several characters)
-                for (int i = span.start; i < span.contentStart; i++) {
-                    drop(dropped, i);
-                }
-                for (int i = span.contentEnd; i < span.end; i++) {
-                    drop(dropped, i);
-                }
-            } else if (item instanceof MessageStyling.Block) {
+            if (item instanceof MessageStyling.Block) {
                 final MessageStyling.Block block = (MessageStyling.Block) item;
                 if (block.preformatted) {
                     // both ``` fence lines go, newlines included, so no blank lines are left behind
@@ -759,13 +752,7 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
         final List<MessageMarkup.Mark> marks = new ArrayList<>();
         for (final Object item : parsed) {
-            if (item instanceof MessageStyling.Span) {
-                final MessageStyling.Span span = (MessageStyling.Span) item;
-                final MessageMarkup.Type type = markupType(span.style);
-                if (type != null) {
-                    addMark(marks, type, map, span.contentStart, span.contentEnd, null);
-                }
-            } else if (item instanceof MessageStyling.Block) {
+            if (item instanceof MessageStyling.Block) {
                 final MessageStyling.Block block = (MessageStyling.Block) item;
                 if (block.preformatted) {
                     addMark(marks, MessageMarkup.Type.CODE_BLOCK, map,
@@ -795,20 +782,6 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         final int to = map[Math.max(0, Math.min(end, map.length - 1))];
         if (to > from) {
             marks.add(new MessageMarkup.Mark(type, from, to, argument));
-        }
-    }
-
-    @Nullable
-    private static MessageMarkup.Type markupType(@NonNull final MessageStyling.Style style) {
-        switch (style) {
-            case EMPHASIS:
-                return MessageMarkup.Type.EMPHASIS;
-            case STRIKE:
-                return MessageMarkup.Type.DELETED;
-            case MONO:
-                return MessageMarkup.Type.CODE;
-            default:
-                return null;
         }
     }
 
