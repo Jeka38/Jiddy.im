@@ -20,7 +20,6 @@ import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.utils.PhoneHelper;
-import eu.siacs.conversations.xmpp.XmppConnection;
 import eu.siacs.conversations.xmpp.jingle.stanzas.FileTransferDescription;
 
 public abstract class AbstractGenerator {
@@ -44,6 +43,9 @@ public abstract class AbstractGenerator {
             "http://jabber.org/protocol/chatstates",
             Namespace.ROSTERX,
             "urn:xmpp:styling:0",
+            // XEP-0394: we write and read <markup/> (this is what carries code blocks and the
+            // emphasis we do not strip from the body any more), so it has to be advertised.
+            Namespace.MARKUP,
             // XEP-0359: we generate stable origin-ids and consume server/MUC stanza-ids.
             Namespace.STANZA_IDS,
             // XEP-0385: Stateless Inline Media Sharing (advertised so peers send <media-sharing>)
@@ -72,6 +74,10 @@ public abstract class AbstractGenerator {
     };
     private final String[] PRIVACY_SENSITIVE = {
             "urn:xmpp:time" //XEP-0202: Entity Time leaks time zone
+    };
+    private final String[] BOOKMARK_FEATURES = {
+            Namespace.BOOKMARKS + "+notify",
+            Namespace.BOOKMARKS2 + "+notify"
     };
     private final String[] OTR = {
             "urn:xmpp:otr:0"
@@ -139,12 +145,34 @@ public abstract class AbstractGenerator {
     }
 
     public List<String> getFeatures(Account account) {
-        final XmppConnection connection = account.getXmppConnection();
         final ArrayList<String> additions = new ArrayList<>();
+        collectFeatures(account, additions);
+        return sortedFeatures(additions);
+    }
+
+    private List<String> sortedFeatures(final List<String> additions) {
+        // A namespace shared by several groups (e.g. jingle-message sits in both the static list
+        // and VOIP_NAMESPACES) must be advertised once; duplicates in disco#info are invalid.
+        final LinkedHashSet<String> features = new LinkedHashSet<>(Arrays.asList(STATIC_FEATURES));
+        features.addAll(additions);
+        final ArrayList<String> result = new ArrayList<>(features);
+        Collections.sort(result);
+        return result;
+    }
+
+    /**
+     * Everything that is advertised both in the presence {@code <c/>} and in our disco#info
+     * response. It must not depend on data discovered after the first presence (see
+     * {@link #BOOKMARK_FEATURES}): presence goes out before the account's own disco#info is
+     * answered, while some flags (bookmarks2) are only known afterwards.
+     */
+    private void collectFeatures(final Account account, final List<String> additions) {
         if (Config.MESSAGE_DISPLAYED_SYNCHRONIZATION) {
             additions.add(Namespace.MDS_DISPLAYED + "+notify");
         }
-        additions.add("http://jabber.org/protocol/xhtml-im");
+        // XHTML-IM is neither written nor rendered any more (see AGENTS.md), so claiming it here
+        // would make peers send <html/> payloads that are thrown away. urn:xmpp:markup:0 is
+        // advertised instead.
         additions.add("urn:xmpp:bob");
         if (mXmppConnectionService.confirmMessages()) {
             additions.addAll(Arrays.asList(MESSAGE_CONFIRMATION_FEATURES));
@@ -169,17 +197,11 @@ public abstract class AbstractGenerator {
         if (mXmppConnectionService.broadcastLastActivity()) {
             additions.add(Namespace.IDLE);
         }
-        if (connection != null && connection.getFeatures().bookmarks2()) {
-            additions.add(Namespace.BOOKMARKS2 + "+notify");
-        } else {
-            additions.add(Namespace.BOOKMARKS + "+notify");
-        }
-        // A namespace shared by several groups (e.g. jingle-message sits in both the static list
-        // and VOIP_NAMESPACES) must be advertised once; duplicates in disco#info are invalid.
-        final LinkedHashSet<String> features = new LinkedHashSet<>(Arrays.asList(STATIC_FEATURES));
-        features.addAll(additions);
-        final ArrayList<String> result = new ArrayList<>(features);
-        Collections.sort(result);
-        return result;
+        // Advertise both bookmark variants unconditionally. The <c/> verification string is
+        // announced with the first presence, before the account's disco#info (which decides
+        // bookmarks2()) has been answered; picking one of the two here would make the advertised
+        // ver differ from the disco#info response we send a moment later and peers would treat
+        // our caps as invalid. We do support both (XEP-0048 storage and XEP-0402 bookmarks2).
+        additions.addAll(Arrays.asList(BOOKMARK_FEATURES));
     }
 }
