@@ -52,6 +52,7 @@ import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -1342,6 +1343,15 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         return Math.round(CODE_SCROLL_MAX_DP * metrics.density);
     }
 
+    private int codeTouchSlop() {
+        if (codeTouchSlop < 0) {
+            codeTouchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
+        }
+        return codeTouchSlop;
+    }
+
+    private int codeTouchSlop = -1;
+
     private String extractFirstImageUrl(String text) {
         if (text == null) return null;
         Pattern pattern = Pattern.compile("(?i)(http|https)://[^\\s]+?\\.(jpg|jpeg|png|gif|webp|bmp|tiff|ico|webm|heif|heic|apng)(?:\\?.*?)?(?=\\s|$)");
@@ -2381,27 +2391,62 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             });
         }
 
-        // A code message is rendered in the scrollable sibling of messageBody, so it needs the same
-        // tap/long-press wiring as the plain body.
+        // A code message is rendered in the scrollable sibling of messageBody. The copy span covers
+        // the whole card, so a code TextView is clickable by itself: a tap copies the code (the span
+        // handles it) and a long press must open the context menu. A plain long-click listener will
+        // not fire while the touch sits on that clickable span, so the press is detected here with
+        // the platform timeout, cancelled as soon as the finger moves (that is a scroll or a swipe).
         if (viewHolder.codeBody != null) {
             final TextView code = viewHolder.codeBody;
-            final boolean[] codeDownOnSpan = new boolean[1];
+            if (viewHolder.codeLongPressRunnable != null) {
+                handler.removeCallbacks(viewHolder.codeLongPressRunnable);
+                viewHolder.codeLongPressRunnable = null;
+            }
+            final float[] down = new float[2];
+            final boolean[] suppressed = new boolean[1];
             code.setOnTouchListener((v, event) -> {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    codeDownOnSpan[0] = isTouchOnClickableSpan(code, event.getX(), event.getY());
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        suppressed[0] = false;
+                        down[0] = event.getX();
+                        down[1] = event.getY();
+                        final Runnable longPress = () -> {
+                            viewHolder.codeLongPressRunnable = null;
+                            suppressed[0] = true;
+                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                            messageContextLongClickListener.onLongClick(v);
+                        };
+                        viewHolder.codeLongPressRunnable = longPress;
+                        handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                        break;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        if (viewHolder.codeLongPressRunnable != null
+                                && (Math.abs(event.getX() - down[0]) > codeTouchSlop()
+                                || Math.abs(event.getY() - down[1]) > codeTouchSlop())) {
+                            // A scroll or a swipe, not a press.
+                            handler.removeCallbacks(viewHolder.codeLongPressRunnable);
+                            viewHolder.codeLongPressRunnable = null;
+                        }
+                        break;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        if (viewHolder.codeLongPressRunnable != null) {
+                            handler.removeCallbacks(viewHolder.codeLongPressRunnable);
+                            viewHolder.codeLongPressRunnable = null;
+                        }
+                        // After the menu opened, the pending tap must not also copy the code.
+                        if (suppressed[0]) {
+                            suppressed[0] = false;
+                            return true;
+                        }
+                        break;
+                    }
+                    default:
+                        break;
                 }
                 return false;
-            });
-            code.setOnClickListener(v -> {
-                if (!codeDownOnSpan[0]) {
-                    messageContextClickListener.onClick(v);
-                }
-            });
-            code.setOnLongClickListener(v -> {
-                if (codeDownOnSpan[0]) {
-                    return false;
-                }
-                return messageContextLongClickListener.onLongClick(v);
             });
         }
 
@@ -2769,6 +2814,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         /** The scrollable text view used for a message with a code block. */
         protected TextView codeBody;
         protected de.monocles.mod.NestedCodeScrollView codeScroll;
+        /** Pending long press on the code card; removed when the row is rebound or the finger moves. */
+        protected Runnable codeLongPressRunnable;
         protected TextView fileDescription;
         protected TextView user;
         protected TextView username;
