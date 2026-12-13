@@ -1493,17 +1493,21 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         if (isUnstyled()) {
             return;
         }
-        // A peer may paste a listing as plain text instead of fencing it. Such a body is rendered as
-        // a code card as well, with the language guessed for the header (see CodeLanguage). A body
-        // that carries its own fence is left to the normal path below.
+        // A peer may paste a listing as plain text instead of fencing it, often with a line of prose
+        // around it: only the code lines are drawn as a card, the prose stays ordinary text. A body
+        // that carries its own fence is left to the normal path below (the fence spans everything).
         final String plainBody = body.toString();
-        if (!plainBody.contains("```") && CodeLanguage.looksLikeCode(plainBody)) {
-            body.setSpan(
-                    new CodeBlockSpan(CodeLanguage.detect(plainBody)),
-                    0,
-                    body.length(),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | StylingSpan.STYLING_FLAG);
-            return;
+        if (!plainBody.contains("```")) {
+            for (final CodeLanguage.Range range : CodeLanguage.codeRanges(plainBody)) {
+                if (range.start >= 0 && range.end <= body.length() && range.end > range.start) {
+                    final String code = body.subSequence(range.start, range.end).toString();
+                    body.setSpan(
+                            new CodeBlockSpan(CodeLanguage.detect(code)),
+                            range.start,
+                            range.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | StylingSpan.STYLING_FLAG);
+                }
+            }
         }
         // The fence lines themselves (` ``` ` and ` ```lang `) are directives, not content: they are
         // dropped from the rendered body after the spans are placed, so a received message that still

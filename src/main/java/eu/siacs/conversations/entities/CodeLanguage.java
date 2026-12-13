@@ -1,63 +1,169 @@
 package eu.siacs.conversations.entities;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Recognises code in a plain message body and guesses its language.
+ * Recognises code inside a plain message body and guesses its language.
  *
  * <p>The client authors a code block as a {@code ```} fence (or XEP-0394 {@code <bcode/>}), but a
- * peer may simply paste a listing as text; such a body is rendered as a code card too. Nothing here
- * is authoritative: the language only labels the header, so a wrong guess is harmless — but a false
- * positive would wrap ordinary prose in a code card, which is why {@link #looksLikeCode} accepts a
- * body only on a decisive marker or on several independent structural signs at once.
+ * peer may simply paste a listing as text — often with a line of prose around it. {@link
+ * #codeRanges} therefore returns the <em>line ranges</em> that look like code, so only those lines
+ * are drawn as a code card and the prose next to them stays ordinary text.
+ *
+ * <p>Nothing here is authoritative: the language only labels the card, so a wrong guess is harmless —
+ * but a false positive would wrap prose in a code card, so a line has to carry a real code signal.
+ * Cyrillic prose is inherently safe: the patterns below only match ASCII identifiers and keywords.
  */
 public final class CodeLanguage {
 
     private CodeLanguage() {
     }
 
-    private static final int MIN_LENGTH = 12;
+    private static final int MIN_RUN_LENGTH = 8;
     private static final int MAX_LENGTH = 20_000;
 
-    /**
-     * Whether a body should be rendered as a code block. A message qualifies either through one
-     * marker that cannot appear in prose (a shebang, {@code #include}, an HTML tag, a SQL/JSON
-     * shape, a package manager command) or through at least three independent structural signs
-     * (statements ending in {@code ;}, brace lines, assignments, operators, calls, indentation,
-     * keywords) on more than one line.
-     */
-    public static boolean looksLikeCode(@Nullable final String body) {
-        if (body == null) {
-            return false;
+    /** A run of consecutive code lines, as {@code [startOffset, endOffset)} into the body. */
+    public static final class Range {
+        public final int start;
+        public final int end;
+
+        Range(final int start, final int end) {
+            this.start = start;
+            this.end = end;
         }
-        final String text = body.trim();
-        if (text.length() < MIN_LENGTH || text.length() > MAX_LENGTH) {
-            return false;
-        }
-        // One long token (a URL, a hash, a single word) is not a listing.
-        if (!text.contains("\n") && text.indexOf(' ') < 0) {
-            return false;
-        }
-        if (hasDecisiveMarker(text)) {
-            return true;
-        }
-        return text.contains("\n") && structuralSignals(text) >= 3;
     }
 
-    /** A marker that plain prose essentially never contains. */
-    private static boolean hasDecisiveMarker(final String text) {
-        final String head = firstLine(text);
-        final String lower = text.toLowerCase(Locale.ROOT);
-        if (head.startsWith("#!")) {
+    /**
+     * The line ranges of a body that look like code. Empty when nothing does, in which case the body
+     * is rendered as ordinary text.
+     */
+    @NonNull
+    public static List<Range> codeRanges(@Nullable final String body) {
+        final List<Range> ranges = new ArrayList<>();
+        if (body == null) {
+            return ranges;
+        }
+        final String text = body.trim();
+        if (text.length() < MIN_RUN_LENGTH || text.length() > MAX_LENGTH) {
+            return ranges;
+        }
+        final String[] lines = text.split("\n", -1);
+        final int[] lineStart = lineOffsets(text, lines);
+        int i = 0;
+        while (i < lines.length) {
+            if (!isCodeLine(lines[i])) {
+                i++;
+                continue;
+            }
+            final int start = i;
+            int lastCode = i;
+            int j = i + 1;
+            while (j < lines.length) {
+                if (isCodeLine(lines[j])) {
+                    lastCode = j;
+                    j++;
+                } else if (isBlank(lines[j]) && j + 1 < lines.length && isCodeLine(lines[j + 1])) {
+                    // A blank line inside a listing keeps it together, but never extends the range.
+                    j++;
+                } else {
+                    break;
+                }
+            }
+            final int codeLines = lastCode - start + 1;
+            // One line is only a listing on a decisive marker; otherwise a stray line that merely
+            // looks code-ish (a single "return;" in a sentence) would become a card.
+            if (codeLines >= 2 || hasDecisiveMarker(lines[start])) {
+                final int from = lineStart[start];
+                final int to = lineStart[lastCode] + lines[lastCode].length();
+                if (to > from && to - from >= MIN_RUN_LENGTH) {
+                    ranges.add(new Range(from, to));
+                }
+            }
+            i = j;
+        }
+        return ranges;
+    }
+
+    /**
+     * A single line that is unmistakably code: a preprocessor/HTML/CMake marker, a shell command, a
+     * statement end, a brace line, an assignment, a call, a definition, or two weaker hints at once.
+     */
+    private static boolean isCodeLine(@Nullable final String line) {
+        if (line == null) {
+            return false;
+        }
+        final String trimmed = line.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        final String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (hasDecisiveMarker(trimmed)) {
             return true;
         }
-        if (text.startsWith("<?php")
-                || lower.startsWith("<!doctype html")
-                || text.startsWith("<html")
-                || lower.startsWith("<div")
+        // A standalone closing/opening bracket line.
+        if (trimmed.equals("{") || trimmed.equals("}")
+                || trimmed.equals("};") || trimmed.equals(");") || trimmed.equals("];")
+                || trimmed.equals(")") || trimmed.equals("]")) {
+            return true;
+        }
+        // A statement or a block opener.
+        if (trimmed.endsWith(";") || trimmed.endsWith("{") || trimmed.endsWith("}")) {
+            return true;
+        }
+        // An assignment (the left side must be an identifier, not a sentence).
+        if (Pattern.compile("^[A-Za-z_][\\w.\\[\\]]*\\s*=[^=]").matcher(trimmed).find()) {
+            return true;
+        }
+        // A call: name(...) with no space before the bracket, optionally terminated.
+        if (Pattern.compile("^[A-Za-z_][\\w.\\[\\]]*\\s*\\(.*\\)\\s*;?\\s*$").matcher(trimmed).find()) {
+            return true;
+        }
+        // A function/class definition.
+        if (Pattern.compile("^(def|func|function|fun|fn|class|struct|impl|interface|enum|typedef)\\b")
+                .matcher(trimmed).find()) {
+            return true;
+        }
+        // A line that starts with a known shell command and passes it an argument.
+        if (startsShellCommand(trimmed)) {
+            return true;
+        }
+        // An XML/HTML tag line (kept non-decisive: a lone </error> is a fragment, but a run of tag
+        // lines is a listing).
+        if (Pattern.compile("^</?[A-Za-z][\\w:-]*(\\s[^>]*)?/?>$").matcher(trimmed).find()) {
+            return true;
+        }
+        // A line that starts with a control-flow or declaration keyword.
+        if (Pattern.compile("^(return|import|from|package|module|use|public|private|protected|static|"
+                + "final|void|var|let|const|if|elif|else|for|while|try|catch|except|switch|case|"
+                + "do|end|fi|done|then|echo|print|printf|puts|select|insert|update|delete|create|drop)"
+                + "\\b").matcher(lower).find()) {
+            return true;
+        }
+        // Otherwise two independent weak hints.
+        int weak = 0;
+        if (line.startsWith("    ") || line.startsWith("\t")) {
+            weak++;
+        }
+        if (containsAny(trimmed, "=>", "->", "::", "!=", "&&", "||", "+=", "-=", "==", "//", "/*")) {
+            weak++;
+        }
+        if (trimmed.endsWith(",")) {
+            weak++;
+        }
+        return weak >= 2;
+    }
+
+    /** A marker that plain prose essentially never contains (evaluated on one line). */
+    private static boolean hasDecisiveMarker(final String text) {
+        final String lower = text.toLowerCase(Locale.ROOT);
+        if (text.startsWith("#!") || text.startsWith("<?php")
+                || lower.startsWith("<!doctype") || lower.startsWith("<html") || lower.startsWith("<div")
                 || lower.startsWith("<svg")) {
             return true;
         }
@@ -75,88 +181,10 @@ public final class CodeLanguage {
                 "fmt.Println", "public static void main", "System.out.", "fmt.Print")) {
             return true;
         }
-        if (looksLikeSql(text) || looksLikeJson(text)) {
-            return true;
-        }
-        // A line that opens a function/class definition is a listing, not prose.
-        if (countMatchingLines(text, Pattern.compile(
-                "^\\s*(def|func|function|fn|fun|class|struct|impl|interface|enum)\\s+\\w+")) >= 1) {
+        if (looksLikeSql(text) || looksLikeJsonLine(text)) {
             return true;
         }
         return hasShellCommand(text);
-    }
-
-    /** The first tokens that mark a line as a shell command rather than a sentence about one. */
-    private static final java.util.Set<String> COMMANDS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "sudo", "apt", "apt-get", "yum", "dnf", "pacman", "zypper", "systemctl", "service",
-            "docker", "podman", "kubectl", "cmake", "git", "npm", "yarn", "pnpm", "pip",
-            "pip3", "cargo", "mvn", "gradle", "curl", "wget", "ssh", "scp", "rsync",
-            "chmod", "chown", "mkdir", "rmdir", "ln", "mount", "umount", "sed", "awk", "export",
-            "source"));
-
-    /**
-     * A listing of shell commands. A single line must look unmistakably like a command (a flag or a
-     * path after it); otherwise two command lines are needed. This keeps a sentence that starts with
-     * or merely mentions a command out of the code card (and the ambiguous names such as {@code go},
-     * {@code make} or {@code rm} are deliberately absent from {@link #COMMANDS}).
-     */
-    private static boolean hasShellCommand(final String text) {
-        int commands = 0;
-        for (final String line : text.split("\n", -1)) {
-            final String trimmed = line.trim();
-            if (trimmed.isEmpty()) {
-                continue;
-            }
-            final String stripped = trimmed.startsWith("$ ") || trimmed.startsWith("# ")
-                    ? trimmed.substring(2).trim()
-                    : trimmed;
-            final int space = stripped.indexOf(' ');
-            final String first = (space < 0 ? stripped : stripped.substring(0, space))
-                    .toLowerCase(Locale.ROOT);
-            if (!COMMANDS.contains(first)) {
-                continue;
-            }
-            if (stripped.endsWith(".") || stripped.endsWith("?") || stripped.endsWith("!")
-                    || stripped.endsWith("»") || stripped.endsWith("\"")) {
-                continue;
-            }
-            commands++;
-            // A flag or a path right after the command makes one line conclusive even when it is
-            // alone (systemctl restart nginx, chmod +x /spam, wget -O /file URL).
-            if (stripped.contains(" -") || stripped.contains("/")) {
-                return true;
-            }
-        }
-        return commands >= 2;
-    }
-
-    /** Independent structural hints, each counted once no matter how often it occurs. */
-    private static int structuralSignals(final String text) {
-        int signals = 0;
-        if (countLinesEndingWith(text, ';') >= 1) {
-            signals++;
-        }
-        if (countLinesEndingWith(text, '{') + countLinesEndingWith(text, '}') >= 1) {
-            signals++;
-        }
-        if (countMatchingLines(text, Pattern.compile("^\\s*[A-Za-z_][\\w.\\[\\]]*\\s*=[^=]")) >= 2) {
-            signals++;
-        }
-        if (containsAny(text, "=>", "->", "::", "!=", "&&", "||", "+=", "-=")) {
-            signals++;
-        }
-        if (countMatchingLines(text, Pattern.compile("^\\s*[\\w.]+\\s*\\([^)]*\\)\\s*;?\\s*$")) >= 2) {
-            signals++;
-        }
-        if (countMatchingLines(text, Pattern.compile("^(    |\\t)")) >= 2) {
-            signals++;
-        }
-        if (countMatchingLines(text, Pattern.compile(
-                "^\\s*(def|class|func|function|fun|fn|struct|impl|interface|enum|return|import|from|"
-                        + "package|public|private|if|for|while|elif|else|try|catch|except)\\b")) >= 1) {
-            signals++;
-        }
-        return signals;
     }
 
     @Nullable
@@ -214,10 +242,17 @@ public final class CodeLanguage {
                     ? "C++"
                     : "C";
         }
+        // A typed declaration (int x = 5; void f(); struct S {) reads as C/C++.
+        if (Pattern.compile("(?m)^\\s*(int|long|short|char|float|double|void|unsigned|bool|size_t)\\s+[\\w*]+\\s*[;=(\\[]")
+                .matcher(text).find()) {
+            return code.contains("std::") || code.contains("cout") || code.contains("cin")
+                    ? "C++"
+                    : "C";
+        }
         if (looksLikeSql(text)) {
             return "SQL";
         }
-        if (looksLikeJson(text)) {
+        if (looksLikeJsonLine(text)) {
             return "JSON";
         }
         if (isFunctionDefinition(text)) {
@@ -226,10 +261,7 @@ public final class CodeLanguage {
         if (containsAny(text, "console.log", "=>", "const ", "let ", "function ", "export ")) {
             return code.contains(": string") || code.contains("interface ") ? "TypeScript" : "JavaScript";
         }
-        if (containsAny(text, "sudo ", "apt-get", "systemctl", "export ", "$(")) {
-            return "Bash";
-        }
-        if (hasShellCommand(text)) {
+        if (hasShellCommand(text) || containsAny(text, "$(", "export ")) {
             return "Bash";
         }
         if (text.contains("$this") || text.contains("->")) {
@@ -246,25 +278,92 @@ public final class CodeLanguage {
     private static boolean looksLikeSql(final String text) {
         final String upper = text.toUpperCase(Locale.ROOT);
         return containsAny(upper, "SELECT ", "INSERT INTO", "CREATE TABLE", "UPDATE ", "DELETE FROM", "ALTER TABLE")
-                && containsAny(upper, " FROM ", " INTO ", " TABLE ", " WHERE ", " SET ");
+                && containsAny(upper, " FROM ", " INTO ", " TABLE ", " WHERE ", " SET ", " VALUES");
     }
 
-    private static boolean looksLikeJson(final String text) {
-        if (!text.startsWith("{") && !text.startsWith("[")) {
+    private static boolean looksLikeJsonLine(final String text) {
+        final String trimmed = text.trim();
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
             return false;
         }
-        return Pattern.compile("\"\\s*[\\w.-]+\\s*\"\\s*:").matcher(text).find();
+        return Pattern.compile("\"\\s*[\\w.-]+\\s*\"\\s*:").matcher(text).find()
+                || trimmed.equals("{") || trimmed.equals("}") || trimmed.equals("[") || trimmed.equals("]");
     }
 
-    private static int countLinesEndingWith(final String text, final char c) {
-        int count = 0;
+    /**
+     * The first tokens that mark a line as a shell command rather than a sentence about one. Common
+     * English words ({@code go}, {@code make}, {@code rm}, {@code cp}, {@code service}, {@code source},
+     * {@code export}) are deliberately absent.
+     */
+    private static final java.util.Set<String> COMMANDS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "sudo", "apt", "apt-get", "yum", "dnf", "pacman", "zypper", "systemctl",
+            "docker", "podman", "kubectl", "cmake", "git", "npm", "yarn", "pnpm", "pip",
+            "pip3", "cargo", "mvn", "gradle", "curl", "wget", "ssh", "scp", "rsync",
+            "chmod", "chown", "mkdir", "rmdir", "mount", "umount"));
+
+    /**
+     * A line that <em>starts</em> with a command and has a flag or a path, or two command lines.
+     * The ambiguous English words ({@code go}, {@code make}, {@code rm}, {@code cp}) are deliberately
+     * absent, and a sentence that merely mentions a command has a different first token.
+     */
+    private static boolean hasShellCommand(final String text) {
+        int commands = 0;
         for (final String line : text.split("\n", -1)) {
-            final String trimmed = line.trim();
-            if (!trimmed.isEmpty() && trimmed.charAt(trimmed.length() - 1) == c) {
-                count++;
+            if (startsShellCommand(line)) {
+                commands++;
             }
         }
-        return count;
+        return commands >= 2;
+    }
+
+    /** One line that reads as a shell command (see {@link #hasShellCommand}). */
+    private static boolean startsShellCommand(final String line) {
+        final String trimmed = line.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        final String stripped = trimmed.startsWith("$ ") || trimmed.startsWith("# ")
+                ? trimmed.substring(2).trim()
+                : trimmed;
+        final int space = stripped.indexOf(' ');
+        final String first = (space < 0 ? stripped : stripped.substring(0, space))
+                .toLowerCase(Locale.ROOT);
+        if (!COMMANDS.contains(first)) {
+            return false;
+        }
+        if (trimmed.endsWith(".") || trimmed.endsWith("?") || trimmed.endsWith("!")
+                || trimmed.endsWith("»") || trimmed.endsWith("\"")) {
+            return false;
+        }
+        // A flag or a path right after the command, or a command with arguments: systemctl restart
+        // nginx, chmod +x /spam, sudo apt-get install cmake, cmake ... A lone "cmake" stays a word.
+        if (trimmed.contains(" -") || trimmed.contains("/")) {
+            return true;
+        }
+        final String[] tokens = stripped.split("\\s+");
+        if (tokens.length < 2) {
+            return false;
+        }
+        final String argument = tokens[1];
+        return tokens.length >= 3
+                || argument.startsWith("-")
+                || argument.contains(".")
+                || argument.contains("=");
+    }
+
+    private static boolean isBlank(final String line) {
+        return line.trim().isEmpty();
+    }
+
+    /** The character offset each line starts at. */
+    private static int[] lineOffsets(final String text, final String[] lines) {
+        final int[] offsets = new int[lines.length];
+        int offset = 0;
+        for (int i = 0; i < lines.length; i++) {
+            offsets[i] = offset;
+            offset += lines[i].length() + 1;
+        }
+        return offsets;
     }
 
     private static int countMatchingLines(final String text, final Pattern pattern) {
