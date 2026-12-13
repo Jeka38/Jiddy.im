@@ -1198,6 +1198,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.richlinkview.setVisibility(View.GONE);
         viewHolder.transfer.setVisibility(View.GONE);
         viewHolder.audioPlayer.setVisibility(View.GONE);
+        viewHolder.codeBody.setVisibility(View.GONE);
+        viewHolder.codeScroll.setVisibility(View.GONE);
         viewHolder.messageBody.setVisibility(View.GONE);
         viewHolder.images.setVisibility(View.GONE);
 
@@ -1300,9 +1302,30 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             }
 
             MyLinkify.addLinks(body, message.getConversation().getAccount(), message.getConversation().getJid());
-            viewHolder.messageBody.setText(body);
-            viewHolder.messageBody.setAutoLinkMask(0);
-            viewHolder.messageBody.setMovementMethod(BetterLinkMovementMethod.getInstance());
+            // A code block goes into a vertically scrolling sibling view: a ScrollView measures its
+            // child without a width limit, so wrapping ordinary text through it would clip bubbles.
+            // A plain message keeps the wrapping TextView.
+            final boolean hasCodeBlock = body.getSpans(0, body.length(), CodeBlockSpan.class).length > 0;
+            final TextView bodyView;
+            if (hasCodeBlock) {
+                viewHolder.messageBody.setVisibility(View.GONE);
+                viewHolder.codeBody.setTextAppearance(getContext(), darkBackground
+                        ? R.style.TextAppearance_Conversations_Body1_OnDark
+                        : R.style.TextAppearance_Conversations_Body1);
+                viewHolder.codeBody.setTextIsSelectable(false);
+                viewHolder.codeBody.setTypeface(null, Typeface.NORMAL);
+                viewHolder.codeBody.setHighlightColor(StyledAttributes.getColor(activity, R.attr.colorAccent));
+                viewHolder.codeBody.setAutoLinkMask(0);
+                viewHolder.codeBody.setMovementMethod(BetterLinkMovementMethod.getInstance());
+                viewHolder.codeScroll.setMaxHeight(maxCodeScrollHeight());
+                viewHolder.codeScroll.setVisibility(View.VISIBLE);
+                viewHolder.codeScroll.scrollTo(0, 0);
+                viewHolder.codeBody.setVisibility(View.VISIBLE);
+                bodyView = viewHolder.codeBody;
+            } else {
+                bodyView = viewHolder.messageBody;
+            }
+            bodyView.setText(body);
         } else {
             Log.d("ChatDebug", "Message is empty");
             viewHolder.messageBody.setText("");
@@ -1310,6 +1333,13 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             toggleWhisperInfo(viewHolder, message, false, darkBackground);
             viewHolder.images.setVisibility(View.GONE);
         }
+    }
+
+    /** A code block taller than this scrolls inside the card instead of stretching the row. */
+    private static final float CODE_SCROLL_MAX_DP = 280f;
+
+    private int maxCodeScrollHeight() {
+        return Math.round(CODE_SCROLL_MAX_DP * metrics.density);
     }
 
     private String extractFirstImageUrl(String text) {
@@ -2008,6 +2038,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                     } else if (!activity.xmppConnectionService.getBooleanPreference("set_text_collapsable", R.bool.set_text_collapsable)) {
                         viewHolder.messageBody = view.findViewById(R.id.message_body);
                     }
+                    viewHolder.codeBody = view.findViewById(R.id.message_body_code);
+                    viewHolder.codeScroll = view.findViewById(R.id.message_body_code_scroll);
                     viewHolder.fileDescription = view.findViewById(R.id.message_description);
                     viewHolder.user = view.findViewById(R.id.message_user);
                     viewHolder.time = view.findViewById(R.id.message_time);
@@ -2045,6 +2077,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                     } else if (!activity.xmppConnectionService.getBooleanPreference("set_text_collapsable", R.bool.set_text_collapsable)) {
                         viewHolder.messageBody = view.findViewById(R.id.message_body);
                     }
+                    viewHolder.codeBody = view.findViewById(R.id.message_body_code);
+                    viewHolder.codeScroll = view.findViewById(R.id.message_body_code_scroll);
                     viewHolder.fileDescription = view.findViewById(R.id.message_description);
                     viewHolder.user = view.findViewById(R.id.message_user);
                     viewHolder.time = view.findViewById(R.id.message_time);
@@ -2298,7 +2332,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             AvatarWorkerTask.loadAvatar(message, viewHolder.contact_picture, R.dimen.avatar);
         }
 
-        resetClickListener(viewHolder.message_box, viewHolder.messageBody);
+        resetClickListener(viewHolder.message_box, viewHolder.messageBody, viewHolder.codeBody);
 
         final View.OnClickListener messageContextClickListener = v -> {
             if (mConversationFragment != null) {
@@ -2347,13 +2381,41 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             });
         }
 
+        // A code message is rendered in the scrollable sibling of messageBody, so it needs the same
+        // tap/long-press wiring as the plain body.
+        if (viewHolder.codeBody != null) {
+            final TextView code = viewHolder.codeBody;
+            final boolean[] codeDownOnSpan = new boolean[1];
+            code.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    codeDownOnSpan[0] = isTouchOnClickableSpan(code, event.getX(), event.getY());
+                }
+                return false;
+            });
+            code.setOnClickListener(v -> {
+                if (!codeDownOnSpan[0]) {
+                    messageContextClickListener.onClick(v);
+                }
+            });
+            code.setOnLongClickListener(v -> {
+                if (codeDownOnSpan[0]) {
+                    return false;
+                }
+                return messageContextLongClickListener.onLongClick(v);
+            });
+        }
+
         // Previews (photo/video, audio, link card) either swallow the long press themselves or
         // cover the whole bubble, so the menu used to be reachable only on the thin rim of the
         // bubble. Wire the menu to the previews; a tap keeps its own action where there is one
         // (open a photo, play/pause or seek an audio message), and a long press always quotes.
         wirePreview(viewHolder.images, messageContextClickListener, messageContextLongClickListener);
         wirePreview(viewHolder.audioPlayer, messageContextClickListener, messageContextLongClickListener);
-        wirePreview(viewHolder.play_button, null, messageContextLongClickListener);
+        // A long click listener alone already makes a view consume the touch (View.onTouchEvent
+        // treats LONG_CLICKABLE as clickable), so the play icon used to swallow the first tap and
+        // the video only opened when the user happened to tap the thumbnail outside the icon.
+        // Give it the same click as the thumbnail: open the video.
+        wirePreview(viewHolder.play_button, v -> openDownloadable(message), messageContextLongClickListener);
         if (viewHolder.image != null) {
             viewHolder.image.setOnLongClickListener(messageContextLongClickListener);
         }
@@ -2704,6 +2766,9 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         //        protected TextView inReplyTo;
 //        protected LinearLayout inReplyToBox;
         protected TextView messageBody;
+        /** The scrollable text view used for a message with a code block. */
+        protected TextView codeBody;
+        protected de.monocles.mod.NestedCodeScrollView codeScroll;
         protected TextView fileDescription;
         protected TextView user;
         protected TextView username;

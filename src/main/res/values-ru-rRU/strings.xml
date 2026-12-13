@@ -631,6 +631,12 @@
         <item quantity="many">%1$d пропущенных звонков от %2$s</item>
         <item quantity="other">%1$d пропущенных звонков от %2$s</item>
     </plurals>
+    <plurals name="muc_invitations_summary">
+        <item quantity="one">%d приглашение в конференцию</item>
+        <item quantity="few">%d приглашения в конференцию</item>
+        <item quantity="many">%d приглашений в конференцию</item>
+        <item quantity="other">%d приглашений в конференцию</item>
+    </plurals>
     <plurals name="n_missed_calls">
         <item quantity="one">%d пропущенный звонок</item>
         <item quantity="few">%d пропущенных звонка</item>

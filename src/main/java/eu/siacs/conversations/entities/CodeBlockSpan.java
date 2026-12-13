@@ -51,11 +51,8 @@ import me.drakeet.support.toast.ToastCompat;
  * Tapping the card copies the code ({@link #attach} installs the click span — the span itself is
  * created while the body is rendered, long before there is a {@code Context}).
  *
- * <p>The card always ends at the right edge of the layout, and the layout of a {@code wrap_content}
- * TextView is exactly as wide as its widest line, so a full-width card would leave the longest code
- * line glued to its right border. {@link #attach} therefore appends one invisible non-breaking space
- * to the longest line: the layout grows by one character cell and the card gets the same air on the
- * right as the {@link LeadingMarginSpan} gives on the left.
+ * <p>When the stanza carries no language, {@link #attach} guesses one from the code itself (see
+ * {@link CodeLanguage}) purely for the header label; a wrong guess has no other effect.
  */
 public class CodeBlockSpan extends TypefaceSpan
         implements LineBackgroundSpan, LineHeightSpan.WithDensity, LeadingMarginSpan {
@@ -68,9 +65,6 @@ public class CodeBlockSpan extends TypefaceSpan
 
     private static final float LABEL_RATIO = 0.78f;
 
-    /** One character cell of air on the right of the card (see the class comment). */
-    private static final String RIGHT_AIR = "\u00A0";
-
     @Nullable
     private final String language;
     private final Path path = new Path();
@@ -78,11 +72,13 @@ public class CodeBlockSpan extends TypefaceSpan
     private final Path iconFront = new Path();
     private final RectF rect = new RectF();
 
-    private boolean rightAirAdded = false;
     @Nullable
     private WeakReference<Context> context;
     @Nullable
     private String code;
+    /** Language guessed from the code when the stanza carried none (see {@link CodeLanguage}). */
+    @Nullable
+    private String detectedLanguage;
 
     public CodeBlockSpan(@Nullable final String language) {
         super("monospace");
@@ -111,39 +107,14 @@ public class CodeBlockSpan extends TypefaceSpan
             span.code = body.subSequence(start, end)
                     .toString()
                     .replaceAll("(?m)[\\s\\u00A0]+$", "");
+            // A message sent without a language still gets a useful header label.
+            if (span.language == null && span.detectedLanguage == null) {
+                span.detectedLanguage = CodeLanguage.detect(span.code);
+            }
             if (body.getSpans(start, end, CopyClickSpan.class).length == 0) {
                 body.setSpan(
                         new CopyClickSpan(span), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            span.addRightAir(body, start, end);
-        }
-    }
-
-    /**
-     * Makes the layout one character cell wider than the longest code line, so the card drawn to the
-     * layout's right edge has the same air on the right as the leading margin gives on the left.
-     */
-    private void addRightAir(final Spannable body, final int start, final int end) {
-        if (rightAirAdded || !(body instanceof SpannableStringBuilder)) {
-            return;
-        }
-        rightAirAdded = true;
-        int lineStart = start;
-        int longest = -1;
-        int longestEnd = -1;
-        for (int i = start; i <= end; i++) {
-            if (i == end || body.charAt(i) == '\n') {
-                final int length = i - lineStart;
-                if (length > longest) {
-                    longest = length;
-                    longestEnd = i;
-                }
-                lineStart = i + 1;
-            }
-        }
-        if (longest > 0) {
-            // Inserted after the span's end: the card covers the layout width, not the span range.
-            ((SpannableStringBuilder) body).insert(longestEnd, RIGHT_AIR);
         }
     }
 
@@ -204,6 +175,7 @@ public class CodeBlockSpan extends TypefaceSpan
     /** The card's title: {@code code} or {@code code <language>}. */
     @NonNull
     private String title() {
+        final String language = this.language != null ? this.language : this.detectedLanguage;
         return language == null ? "code" : "code " + language;
     }
 

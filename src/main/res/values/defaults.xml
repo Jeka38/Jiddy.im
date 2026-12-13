@@ -74,6 +74,9 @@
     <integer name="grace_period">144</integer>
     <integer name="auto_away_minutes">30</integer>
     <integer name="auto_xa_minutes">90</integer>
+    <!-- How many conference invitations of one burst may get an individual notification; the rest
+         collapse into a single summary. Bridges re-invite every room when they restart. -->
+    <integer name="invite_dialog_limit">3</integer>
     <string name="default_resource" translatable="false">Phone</string>
     <string name="notification_ringtone">content://settings/system/notification_sound</string>
     <string name="image_compression">mid</string>

@@ -67,6 +67,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -144,6 +145,10 @@ public class NotificationService {
     public static final int MUJI_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 24;
     public static final int ROSTER_EXCHANGE_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 26;
     public static final int MUC_INVITATION_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 28;
+    public static final int MUC_INVITATION_SUMMARY_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 29;
+    private static final String MUC_INVITATION_SUMMARY_TAG = "muc_invitations_summary";
+    /** Rooms with a currently posted invitation notification, so the summary can replace them. */
+    private final Set<String> mActiveMucInvitationTags = new CopyOnWriteArraySet<>();
     public static final String MUJI_CHANNEL_ID = "muji";
     private final XmppConnectionService mXmppConnectionService;
     private final LinkedHashMap<String, ArrayList<Message>> notifications = new LinkedHashMap<>();
@@ -2545,7 +2550,7 @@ public class NotificationService {
             final Account account,
             final Jid room,
             final Jid inviter,
-            final LocalizedContent body) {
+            final String reason) {
         final NotificationCompat.Builder builder =
                 new NotificationCompat.Builder(mXmppConnectionService, MESSAGES_CHANNEL_ID + "_" + DEFAULT);
         final String title = mXmppConnectionService.getString(R.string.muc_invitation_title);
@@ -2555,8 +2560,8 @@ public class NotificationService {
         builder.setContentTitle(title);
         builder.setContentText(text);
         builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text));
-        if (body != null && body.content != null && !body.content.trim().isEmpty()) {
-            builder.setSubText(body.content);
+        if (reason != null && !reason.trim().isEmpty()) {
+            builder.setSubText(reason);
         }
         builder.setSmallIcon(R.drawable.ic_notification);
         builder.setAutoCancel(true);
@@ -2564,6 +2569,11 @@ public class NotificationService {
         builder.setPriority(NotificationCompat.PRIORITY_DEFAULT);
         final Intent intent = new Intent(mXmppConnectionService, ConversationsActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // The entry only announces the invitation; tapping it shows the dialog for that room. A
+        // per-room data URI keeps the PendingIntents apart and replaces a previous entry instead of
+        // stacking a new one for the same room.
+        intent.putExtra(ConversationsActivity.EXTRA_MUC_INVITATION_ROOM, room.asBareJid().toEscapedString());
+        intent.setData(Uri.parse("mucinvite://" + Uri.encode(room.asBareJid().toEscapedString())));
         builder.setContentIntent(PendingIntent.getActivity(
                 mXmppConnectionService,
                 172,
@@ -2572,6 +2582,7 @@ public class NotificationService {
                         ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
                         : PendingIntent.FLAG_UPDATE_CURRENT));
         // One notification per room so a second invitation does not replace the first.
+        mActiveMucInvitationTags.add(room.asBareJid().toEscapedString());
         notify("muc_invitation_" + room.asBareJid().toEscapedString(), MUC_INVITATION_NOTIFICATION_ID, builder.build());
     }
 
@@ -2579,12 +2590,66 @@ public class NotificationService {
         if (room == null) {
             return;
         }
+        final String tag = room.asBareJid().toEscapedString();
+        mActiveMucInvitationTags.remove(tag);
         final NotificationManagerCompat notificationManager =
                 NotificationManagerCompat.from(mXmppConnectionService);
         try {
-            notificationManager.cancel("muc_invitation_" + room.asBareJid().toEscapedString(), MUC_INVITATION_NOTIFICATION_ID);
+            notificationManager.cancel("muc_invitation_" + tag, MUC_INVITATION_NOTIFICATION_ID);
         } catch (final RuntimeException e) {
             Log.d(Config.LOGTAG, "unable to cancel invitation notification", e);
+        }
+    }
+
+    /**
+     * Single replacement for the per-room invitation notifications of a burst. A bridge that
+     * re-invites every room on restart used to fill the shade with one entry per room; from the
+     * second one on we only keep this summary and drop the entries we posted for that burst.
+     */
+    public void notifyMucInvitationSummary(final int count) {
+        final NotificationManagerCompat notificationManager =
+                NotificationManagerCompat.from(mXmppConnectionService);
+        for (final String tag : new ArrayList<>(mActiveMucInvitationTags)) {
+            try {
+                notificationManager.cancel("muc_invitation_" + tag, MUC_INVITATION_NOTIFICATION_ID);
+            } catch (final RuntimeException e) {
+                Log.d(Config.LOGTAG, "unable to cancel invitation notification", e);
+            }
+        }
+        mActiveMucInvitationTags.clear();
+        final NotificationCompat.Builder builder =
+                new NotificationCompat.Builder(mXmppConnectionService, MESSAGES_CHANNEL_ID + "_" + DEFAULT);
+        builder.setContentTitle(mXmppConnectionService.getString(R.string.muc_invitation_title));
+        builder.setContentText(mXmppConnectionService.getResources()
+                .getQuantityString(R.plurals.muc_invitations_summary, count, count));
+        builder.setSmallIcon(R.drawable.ic_notification);
+        builder.setAutoCancel(true);
+        builder.setLocalOnly(true);
+        builder.setPriority(NotificationCompat.PRIORITY_LOW);
+        final Intent intent = new Intent(mXmppConnectionService, ConversationsActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // The summary announces every invitation of a burst; tapping it opens the queued ones.
+        intent.putExtra(ConversationsActivity.EXTRA_MUC_INVITATION_SUMMARY, true);
+        intent.setData(Uri.parse("mucinvite://summary"));
+        builder.setContentIntent(PendingIntent.getActivity(
+                mXmppConnectionService,
+                172,
+                intent,
+                s()
+                        ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                        : PendingIntent.FLAG_UPDATE_CURRENT));
+        notify(MUC_INVITATION_SUMMARY_TAG, MUC_INVITATION_SUMMARY_NOTIFICATION_ID, builder.build());
+    }
+
+    /** Drops the summary and remembers that the burst it belonged to is over. */
+    public void cancelMucInvitationSummary() {
+        mActiveMucInvitationTags.clear();
+        final NotificationManagerCompat notificationManager =
+                NotificationManagerCompat.from(mXmppConnectionService);
+        try {
+            notificationManager.cancel(MUC_INVITATION_SUMMARY_TAG, MUC_INVITATION_SUMMARY_NOTIFICATION_ID);
+        } catch (final RuntimeException e) {
+            Log.d(Config.LOGTAG, "unable to cancel invitation summary", e);
         }
     }
 

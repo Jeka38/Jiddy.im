@@ -468,6 +468,12 @@ public class XmppConnectionService extends Service {
     private final Map<String, PendingMucCaptchaRequest> pendingMucCaptchaRequests = new ConcurrentHashMap<>();
     private final Set<OnMucInvitationRequested> mOnMucInvitationRequested = Collections.newSetFromMap(new WeakHashMap<OnMucInvitationRequested, Boolean>());
     private final List<PendingMucInvitation> mPendingMucInvitations = new CopyOnWriteArrayList<>();
+    /**
+     * Invitations waiting for an answer (a dialog on screen or a queued notification). Re-invites
+     * of a room in here are dropped until the user joins or declines, so a bridge that re-sends the
+     * same invitation every minute does not ring the notification again and again.
+     */
+    private final Set<String> mActiveMucInvitations = new HashSet<>();
     private final List<PendingRosterExchange> mPendingRosterExchanges = new CopyOnWriteArrayList<>();
     // note changes that arrived before the collection had been fetched; see mutateNotes()
     private final Map<String, List<NoteMutation>> mPendingNoteMutations = new HashMap<>();
@@ -4590,9 +4596,16 @@ public class XmppConnectionService extends Service {
     }
 
     /**
-     * Hands an incoming conference invitation to the foreground UI. Returns {@code false} when no
-     * listener is registered (app in background); the invitation is queued so the dialog can still
-     * be shown once the app is opened.
+     * Decides what to do with an incoming conference invitation: a bridge room is joined silently,
+     * an ordinary invitation shows the dialog (or is queued/announced when the app is in the
+     * background). Returns {@code false} when no UI is listening, so the caller can post a
+     * notification.
+     *
+     * <p>An invitation must be answered before the same room may ask again: while it is waiting
+     * (dialog on screen or queued in the shade) every re-invite is dropped, so a bridge that
+     * re-sends the same invitation every minute cannot ring the phone over and over. A burst of
+     * invitations for different rooms is announced one by one up to {@code invite_dialog_limit} and
+     * collapsed into a single summary afterwards.
      */
     public boolean displayMucInvitation(
             final Account account,
@@ -4601,19 +4614,171 @@ public class XmppConnectionService extends Service {
             final Jid inviter,
             final String reason,
             final boolean direct) {
+        if (isInMucRoom(account, room)) {
+            return true;
+        }
         final PendingMucInvitation invitation =
                 new PendingMucInvitation(account, room, password, inviter, reason, direct);
+        if (isTransportInvitation(account, room, inviter)) {
+            // A bridge re-invites every room on each restart. Asking about each one (or popping a
+            // notification per room) is pure noise, so a transport room is joined silently and
+            // bookmarked with auto-join, so it survives the next restart.
+            Log.d(Config.LOGTAG, (account == null ? "?" : account.getJid().asBareJid())
+                    + ": joining transport room " + room + " on invite without asking");
+            discardPendingMucInvitation(room);
+            acceptMucInvitation(invitation, true, true);
+            return true;
+        }
+        synchronized (mActiveMucInvitations) {
+            if (mActiveMucInvitations.contains(mucInvitationKey(invitation))) {
+                // The room is already waiting for an answer; do not surface the re-invite again.
+                return true;
+            }
+            mActiveMucInvitations.add(mucInvitationKey(invitation));
+        }
         final List<OnMucInvitationRequested> listeners;
         synchronized (LISTENER_LOCK) {
             listeners = threadSafeList(this.mOnMucInvitationRequested);
         }
         if (listeners.isEmpty()) {
             mPendingMucInvitations.add(invitation);
-            return false;
+            // Announce it: the first few invitations of a burst get their own notification, the
+            // rest collapse into one summary so a many-room burst cannot fill the shade.
+            if (allowMucInvitationNotification()) {
+                mNotificationService.notifyMucInvitation(account, invitation.room, inviter, reason);
+            } else {
+                mNotificationService.notifyMucInvitationSummary(mMucInvitationBurstTotal);
+            }
+            return true;
         }
         for (final OnMucInvitationRequested listener : listeners) {
             listener.onMucInvitationRequested(invitation);
         }
+        return true;
+    }
+
+    private static final long MUC_INVITATION_BURST_MS = 60_000L;
+    private long mMucInvitationBurstStart = 0;
+    private int mMucInvitationBurstIndividual = 0;
+    private int mMucInvitationBurstTotal = 0;
+
+    /** One budget for the whole burst: only the first few notifications go out individually. */
+    private synchronized boolean allowMucInvitationNotification() {
+        final long now = System.currentTimeMillis();
+        if (now - mMucInvitationBurstStart > MUC_INVITATION_BURST_MS) {
+            mMucInvitationBurstStart = now;
+            mMucInvitationBurstIndividual = 0;
+            mMucInvitationBurstTotal = 0;
+        }
+        mMucInvitationBurstTotal++;
+        final long limit = getLongPreference("invite_dialog_limit", R.integer.invite_dialog_limit);
+        if (limit <= 0 || mMucInvitationBurstIndividual < limit) {
+            mMucInvitationBurstIndividual++;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether an invitation comes from a chat bridge (Telegram/Signal/WhatsApp/...). Such
+     * invitations are joined silently: bridges re-invite every room on each restart, so asking
+     * about them (or announcing each one in the shade) is pure noise.
+     *
+     * <p>Detection is deliberately structural and never based on the room name: a transport is a
+     * roster contact with the {@code gateway} disco identity (or a "transport" group), bridged
+     * rooms live on the transport's component domain, and a bridge invites from a JID on the same
+     * domain as the room. A regular MUC (room on a conference subdomain, inviter on the user's
+     * server domain) matches none of that.
+     */
+    public boolean isTransportInvitation(final Account account, final Jid room, final Jid inviter) {
+        if (account == null || room == null) {
+            return false;
+        }
+        final Jid roomDomain = room.getDomain();
+        if (inviter != null && account.getRoster().getContact(inviter).isTransport()) {
+            return true;
+        }
+        for (final Contact contact : account.getRoster().getContacts()) {
+            if (!contact.isTransport()) {
+                continue;
+            }
+            final Jid transport = contact.getJid().asBareJid();
+            // Only a component/domain JID stands for a whole bridge; a plain gateway contact must
+            // not make every room on the server domain look like a transport room.
+            if (transport.isDomainJid() && roomDomain.equals(transport.getDomain())) {
+                return true;
+            }
+        }
+        return inviter != null
+                && !roomDomain.equals(account.getJid().getDomain())
+                && roomDomain.equals(inviter.getDomain())
+                // A room/service inviting to itself is a genuine MUC, not a bridge.
+                && !room.asBareJid().equals(inviter.asBareJid());
+    }
+
+    private static String mucInvitationKey(final PendingMucInvitation invitation) {
+        return invitation.account == null
+                ? invitation.room.asBareJid().toEscapedString()
+                : invitation.account.getUuid() + "/" + invitation.room.asBareJid().toEscapedString();
+    }
+
+    /** Forgets an invitation once the user has answered it (joined or declined). */
+    public void markMucInvitationAnswered(final PendingMucInvitation invitation) {
+        if (invitation == null) {
+            return;
+        }
+        synchronized (mActiveMucInvitations) {
+            mActiveMucInvitations.remove(mucInvitationKey(invitation));
+        }
+        synchronized (mPendingMucInvitations) {
+            mPendingMucInvitations.removeIf(pending -> pending == invitation
+                    || mucInvitationKey(pending).equals(mucInvitationKey(invitation)));
+        }
+    }
+
+    /** Drops a queued invitation of {@code room}, e.g. when the transport room is joined directly. */
+    private void discardPendingMucInvitation(final Jid room) {
+        if (room == null) {
+            return;
+        }
+        final Jid bareRoom = room.asBareJid();
+        synchronized (mPendingMucInvitations) {
+            mPendingMucInvitations.removeIf(pending -> pending.room != null
+                    && bareRoom.equals(pending.room.asBareJid()));
+        }
+    }
+
+    /**
+     * Whether we are already inside the invited room. Such an invitation carries no news, so it is
+     * dropped: no dialog, no notification and no queue entry.
+     */
+    private boolean isInMucRoom(final Account account, final Jid room) {
+        if (account == null || room == null) {
+            return false;
+        }
+        final Conversation conversation = find(account, room);
+        if (conversation == null
+                || conversation.getMode() != Conversational.MODE_MULTI
+                || conversation.getMucOptions() == null) {
+            return false;
+        }
+        // A restart replays the stored invite before we are back in the room, so "already online"
+        // is not enough: a join that is queued or under way counts as being in the room as well.
+        synchronized (account.pendingConferenceJoins) {
+            if (account.pendingConferenceJoins.contains(conversation)) {
+                return true;
+            }
+        }
+        synchronized (account.inProgressConferenceJoins) {
+            if (account.inProgressConferenceJoins.contains(conversation)) {
+                return true;
+            }
+        }
+        if (!conversation.getMucOptions().online()) {
+            return false;
+        }
+        Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                + ": ignoring invite to room we are already in " + room);
         return true;
     }
 
@@ -4630,11 +4795,36 @@ public class XmppConnectionService extends Service {
         return pending;
     }
 
+    /**
+     * Takes one queued invitation for {@code room} out of the queue. Used when the user taps the
+     * invitation notification of that room while the app is already running: the notification only
+     * announced the invitation, so the dialog still has to be shown for exactly this one.
+     */
+    public PendingMucInvitation takePendingMucInvitation(final Jid room) {
+        if (room == null) {
+            return null;
+        }
+        final String key = room.asBareJid().toEscapedString();
+        synchronized (mPendingMucInvitations) {
+            final Iterator<PendingMucInvitation> iterator = mPendingMucInvitations.iterator();
+            while (iterator.hasNext()) {
+                final PendingMucInvitation invitation = iterator.next();
+                if (invitation.room != null
+                        && key.equals(invitation.room.asBareJid().toEscapedString())) {
+                    iterator.remove();
+                    return invitation;
+                }
+            }
+        }
+        return null;
+    }
+
     /** Joins the room of an accepted invitation and optionally stores it as a bookmark. */
     public void acceptMucInvitation(
             final PendingMucInvitation invitation,
             final boolean addBookmark,
             final boolean autoJoin) {
+        markMucInvitationAnswered(invitation);
         final Account account = invitation.account;
         if (account == null || !account.isEnabled()) {
             return;
@@ -4690,6 +4880,7 @@ public class XmppConnectionService extends Service {
 
     /** Declines a mediated invitation so the inviter learns about it (XEP-0045 decline). */
     public void declineMucInvitation(final PendingMucInvitation invitation) {
+        markMucInvitationAnswered(invitation);
         final Account account = invitation.account;
         // A direct (jabber:x:conference) invite has no mediated decline; just drop it.
         if (account == null || invitation.inviter == null || invitation.direct) {

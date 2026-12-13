@@ -158,13 +158,13 @@ android {
         minSdkVersion 23
         targetSdkVersion 34
 
-        // versionNameSuffix " -beta_(2023-10-26)" // " beta_(XXXX-XX-XX)" // activate for beta versions
-        versionCode 510
+        versionNameSuffix " -beta_(13.12.2026)" // " beta_(XXXX-XX-XX)" // activate for beta versions
+        versionCode 512
         versionName "1.0.16"
         //resConfigs "en"
 
         archivesBaseName += "-$versionName"
-        // archivesBaseName += "$versionNameSuffix"  // activate for beta versions
+        archivesBaseName += "$versionNameSuffix"  // activate for beta versions
         applicationId "de.monocles.mod"
         multiDexEnabled true
         //versionName grgit.describe(always: true)

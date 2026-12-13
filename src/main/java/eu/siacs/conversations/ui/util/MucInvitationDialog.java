@@ -117,10 +117,12 @@ public final class MucInvitationDialog {
                 })
                 .setOnDismissListener(dialog -> {
                     if (answered[0]) {
+                        // The invitation has been answered, so the room may ask again later.
+                        service.markMucInvitationAnswered(invitation);
                         // Only open the next dialog once this one has fully gone away.
                         showNext(activity, service, remaining);
                     } else {
-                        // Dismissing without a choice (back button) keeps the invitation queued so
+                        // Dismissing without a choice (back button) keeps the invitation waiting so
                         // the dialog comes back the next time the app is opened.
                         service.requeueMucInvitation(invitation);
                     }

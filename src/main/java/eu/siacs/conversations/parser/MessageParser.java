@@ -786,6 +786,10 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
 
         final Invite invite = extractInvite(packet);
         if (invite != null) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                    + ": invite to " + invite.jid + " from " + invite.inviter
+                    + " direct=" + invite.direct
+                    + " fromArchive=" + (query != null));
             if (invite.jid.asBareJid().equals(account.getJid().asBareJid())) {
                 Log.d(Config.LOGTAG,account.getJid().asBareJid()+": ignore invite to "+invite.jid+" because it matches account");
             } else if (isTypeGroupChat) {
@@ -1887,22 +1891,17 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                                 + " because contact is blocked");
                 return false;
             }
-            if ((contact != null && contact.showInContactList())
+            if (mXmppConnectionService.isTransportInvitation(account, jid, inviter)
+                    || (contact != null && contact.showInContactList())
                     || mXmppConnectionService.getBooleanPreference("accept_invites_from_strangers", R.bool.accept_invites_from_strangers)) {
                 // Never join on the user's behalf: show a confirmation dialog that also offers to
                 // bookmark the room. Joining implicitly used to add auto-join bookmarks without
-                // consent. When the app is in the background the invitation is queued and the
-                // dialog appears as soon as the app is opened.
-                final boolean displayed =
-                        mXmppConnectionService.displayMucInvitation(
-                                account, jid, password, inviter, reason, direct);
-                if (!displayed) {
-                    // No UI is listening, so the dialog will appear the next time the app is
-                    // opened; a notification makes sure the user knows about it before then.
-                    mXmppConnectionService
-                            .getNotificationService()
-                            .notifyMucInvitation(account, jid, inviter, body);
-                }
+                // consent. When the app is in the background the invitation is queued and
+                // announced (with a burst cap); the dialog appears as soon as the app is opened.
+                // Bridge invitations are the exception: the service recognises them and joins
+                // silently, because a bridge re-invites every room on each restart.
+                mXmppConnectionService.displayMucInvitation(
+                        account, jid, password, inviter, reason, direct);
                 return true;
             } else {
                 Log.d(

@@ -164,6 +164,8 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
     public static final String EXTRA_TYPE = "type";
     public static final String EXTRA_NODE = "node";
     public static final String EXTRA_JID = "jid";
+    public static final String EXTRA_MUC_INVITATION_ROOM = "muc_invitation_room";
+    public static final String EXTRA_MUC_INVITATION_SUMMARY = "muc_invitation_summary";
 
     public static BottomNavigationView bottomNavigationView;
 
@@ -237,6 +239,36 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
         MucInvitationDialog.show(this, xmppConnectionService, invitation);
     }
 
+    /**
+     * Shows the invitation announced by a tapped notification. The notification itself carries no
+     * invitation payload, it only names the room; the queued invitation is what the dialog needs.
+     */
+    private void showMucInvitationFromIntent(final Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        final String room = intent.getStringExtra(EXTRA_MUC_INVITATION_ROOM);
+        final boolean summary = intent.getBooleanExtra(EXTRA_MUC_INVITATION_SUMMARY, false);
+        // Consume the extras so a configuration change or a return to the activity does not show
+        // the same invitation again.
+        intent.removeExtra(EXTRA_MUC_INVITATION_ROOM);
+        intent.removeExtra(EXTRA_MUC_INVITATION_SUMMARY);
+        if (summary) {
+            xmppConnectionService.getNotificationService().cancelMucInvitationSummary();
+            showPendingMucInvitations();
+            return;
+        }
+        if (room == null) {
+            return;
+        }
+        final Jid jid = Jid.of(room);
+        final XmppConnectionService.PendingMucInvitation invitation =
+                xmppConnectionService.takePendingMucInvitation(jid);
+        if (invitation != null) {
+            MucInvitationDialog.show(this, xmppConnectionService, invitation);
+        }
+    }
+
     private void showPendingMucInvitations() {
         final List<XmppConnectionService.PendingMucInvitation> pending =
                 xmppConnectionService.drainPendingMucInvitations();
@@ -281,6 +313,7 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
         }
 
         showPendingRosterExchanges();
+        showMucInvitationFromIntent(getIntent());
         showPendingMucInvitations();
 
         if (FirstStartTime == 0) {
@@ -1068,7 +1101,13 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
     @Override
     protected void onNewIntent(final Intent intent) {
         super.onNewIntent(intent);
-        if (isViewOrShareIntent(intent)) {
+        if (intent != null
+                && (intent.hasExtra(EXTRA_MUC_INVITATION_ROOM)
+                        || intent.getBooleanExtra(EXTRA_MUC_INVITATION_SUMMARY, false))) {
+            if (xmppConnectionService != null) {
+                showMucInvitationFromIntent(intent);
+            }
+        } else if (isViewOrShareIntent(intent)) {
             if (xmppConnectionService != null) {
                 clearPendingViewIntent();
                 processViewIntent(intent);

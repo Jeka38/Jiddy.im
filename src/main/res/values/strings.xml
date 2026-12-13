@@ -1194,6 +1194,10 @@
         <item quantity="one">%1$d missed calls from %2$d contact</item>
         <item quantity="other">%1$d missed calls from %2$d contacts</item>
     </plurals>
+    <plurals name="muc_invitations_summary">
+        <item quantity="one">%d pending conference invitation</item>
+        <item quantity="other">%d pending conference invitations</item>
+    </plurals>
     <string name="pref_invidious_host_summary">Use a custom invidious host</string>
     <string name="pref_invidious_host">Invidious host</string>
     <string name="updated_to_monocles">We have successfully updated Monocles Messenger to Jiddy\n\nThe cooperation of the two projects Jiddy and Monocles Messenger was expanded in November 2020. In the future, the Android app Monocles Messenger will be continued under the name Jiddy.\n\nWhat you can expect:\n- Range of functions remains the same\n- Colors and logos are adapted to monocles\n- App is still available for free in F-Droid Store\n\nYour monocles Team</string>
