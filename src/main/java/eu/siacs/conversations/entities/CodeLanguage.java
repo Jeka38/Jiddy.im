@@ -55,9 +55,14 @@ public final class CodeLanguage {
         }
         final String[] lines = text.split("\n", -1);
         final int[] lineStart = lineOffsets(text, lines);
+        // The code part of each line (leading/trailing prose on the same line excluded), or null.
+        final int[][] spans = new int[lines.length][];
+        for (int k = 0; k < lines.length; k++) {
+            spans[k] = codeSpan(lines[k]);
+        }
         int i = 0;
         while (i < lines.length) {
-            if (!isCodeLine(lines[i])) {
+            if (spans[i] == null) {
                 i++;
                 continue;
             }
@@ -65,10 +70,10 @@ public final class CodeLanguage {
             int lastCode = i;
             int j = i + 1;
             while (j < lines.length) {
-                if (isCodeLine(lines[j])) {
+                if (spans[j] != null) {
                     lastCode = j;
                     j++;
-                } else if (isBlank(lines[j]) && j + 1 < lines.length && isCodeLine(lines[j + 1])) {
+                } else if (isBlank(lines[j]) && j + 1 < lines.length && spans[j + 1] != null) {
                     // A blank line inside a listing keeps it together, but never extends the range.
                     j++;
                 } else {
@@ -78,9 +83,9 @@ public final class CodeLanguage {
             final int codeLines = lastCode - start + 1;
             // One line is only a listing on a decisive marker; otherwise a stray line that merely
             // looks code-ish (a single "return;" in a sentence) would become a card.
-            if (codeLines >= 2 || hasDecisiveMarker(lines[start])) {
-                final int from = lineStart[start];
-                final int to = lineStart[lastCode] + lines[lastCode].length();
+            if (codeLines >= 2 || hasDecisiveMarker(lines[start].substring(spans[start][0]))) {
+                final int from = lineStart[start] + spans[start][0];
+                final int to = lineStart[lastCode] + spans[lastCode][1];
                 if (to > from && to - from >= MIN_RUN_LENGTH) {
                     ranges.add(new Range(from, to));
                 }
@@ -91,14 +96,42 @@ public final class CodeLanguage {
     }
 
     /**
-     * A single line that is unmistakably code: a preprocessor/HTML/CMake marker, a shell command, a
-     * statement end, a brace line, an assignment, a call, a definition, or two weaker hints at once.
+     * The {@code [start, end)} columns of a line only when the line consists <em>solely</em> of code
+     * (indentation and trailing spaces aside), otherwise {@code null}.
+     *
+     * <p>The card is drawn per line from the layout's left to its right edge (a
+     * {@code LineBackgroundSpan} has no access to the span's own columns), so a line that mixes prose
+     * and code — {@code "Тест public void f() {"} or {@code "} Тест"} — must stay ordinary text.
+     * Otherwise the prose would be painted as part of the card.
      */
-    private static boolean isCodeLine(@Nullable final String line) {
+    @Nullable
+    private static int[] codeSpan(@Nullable final String line) {
         if (line == null) {
-            return false;
+            return null;
         }
         final String trimmed = line.trim();
+        if (trimmed.isEmpty() || !isAsciiCodeStart(trimmed.charAt(0))) {
+            return null;
+        }
+        if (!looksLikeCodeLine(trimmed)) {
+            return null;
+        }
+        final int start = line.indexOf(trimmed);
+        return new int[]{start, start + trimmed.length()};
+    }
+
+    /** A character that can begin a code line. */
+    private static boolean isAsciiCodeStart(final char c) {
+        return c < 128 && (Character.isLetterOrDigit(c) || c == '_' || c == '{' || c == '}'
+                || c == '#' || c == '/' || c == '[' || c == '(' || c == '<' || c == '$' || c == '@');
+    }
+
+    /**
+     * Whether the trimmed text of a code span reads as code: a preprocessor/HTML/CMake marker, a
+     * shell command, a statement end, a brace line, an assignment, a call, a definition, or two
+     * weaker hints at once.
+     */
+    private static boolean looksLikeCodeLine(final String trimmed) {
         if (trimmed.isEmpty()) {
             return false;
         }
@@ -145,9 +178,10 @@ public final class CodeLanguage {
                 + "\\b").matcher(lower).find()) {
             return true;
         }
-        // Otherwise two independent weak hints.
+        // A line that ends with a terminator still counts as a code line even with a prose prefix:
+        // the range is narrowed to the code part by codeSpan().
         int weak = 0;
-        if (line.startsWith("    ") || line.startsWith("\t")) {
+        if (trimmed.startsWith("    ") || trimmed.startsWith("\t")) {
             weak++;
         }
         if (containsAny(trimmed, "=>", "->", "::", "!=", "&&", "||", "+=", "-=", "==", "//", "/*")) {
