@@ -55,8 +55,36 @@ public class PhoneHelper {
         }
     }
 
-    public static String getOSVersion(Context context) {
-        return "Android/" + android.os.Build.MODEL + "/" + android.os.Build.VERSION.RELEASE;
+    /**
+     * The operating system as it is announced in XEP-0092 ({@code <os/>}): the Android release
+     * followed by the device vendor and model, e.g. {@code Android 16 @ HONOR MTN-NX1}. Note that
+     * anyone allowed to ask for the client version sees this, so it deliberately stays a short
+     * description instead of a full build fingerprint.
+     */
+    public static String getOSVersion(final Context context) {
+        final String release = Build.VERSION.RELEASE;
+        final StringBuilder os = new StringBuilder(
+                release == null || release.trim().isEmpty()
+                        ? "Android " + Build.VERSION.SDK_INT
+                        : "Android " + release.trim());
+        final String vendor = joinVendorAndModel();
+        if (!vendor.isEmpty()) {
+            os.append(" @ ").append(vendor);
+        }
+        return os.toString();
+    }
+
+    /** {@code manufacturer model} with empty parts skipped, e.g. {@code HONOR MTN-NX1}. */
+    private static String joinVendorAndModel() {
+        final String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        final String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        if (manufacturer.isEmpty()) {
+            return model;
+        }
+        if (model.isEmpty()) {
+            return manufacturer;
+        }
+        return manufacturer + ' ' + model;
     }
 
     public static boolean isEmulator() {

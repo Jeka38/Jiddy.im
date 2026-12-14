@@ -3,6 +3,7 @@ package eu.siacs.conversations.generator;
 
 import static eu.siacs.conversations.ui.SettingsActivity.PERSISTENT_ROOM;
 
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
@@ -42,6 +43,7 @@ import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.DownloadableFile;
 import eu.siacs.conversations.services.MessageArchiveService;
 import eu.siacs.conversations.services.XmppConnectionService;
+import eu.siacs.conversations.utils.PhoneHelper;
 import eu.siacs.conversations.xml.Element;
 import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.xmpp.Jid;
@@ -80,10 +82,13 @@ public class IqGenerator extends AbstractGenerator {
         Element query = packet.query("jabber:iq:version");
         query.addChild("name").setContent(mXmppConnectionService.getString(R.string.app_name));
         query.addChild("version").setContent(getIdentityVersion());
-        if ("chromium".equals(android.os.Build.BRAND)) {
+        // XEP-0092 <os/>: the Android release plus the device vendor/model, so a peer can tell an
+        // outdated client on an old OS from a current one. Chrome OS keeps its own label because
+        // the Android layer there reports itself as such.
+        if ("chromium".equals(Build.BRAND)) {
             query.addChild("os").setContent("Chrome OS");
         } else {
-            query.addChild("os").setContent("Android");
+            query.addChild("os").setContent(PhoneHelper.getOSVersion(mXmppConnectionService));
         }
         return packet;
     }
