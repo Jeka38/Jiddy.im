@@ -3,9 +3,10 @@
 
     <item android:drawable="@color/accent_light_monocles" />
 
-    <item>
-        <bitmap
-            android:gravity="center"
-            android:src="@drawable/logo_800" />
-    </item>
+    <!-- logo_800 is a VectorDrawable; a <bitmap> child accepts only a raster and crashes the
+         window background, so the vector goes in a plain <item> with the size/gravity applied
+         to its holder instead. -->
+    <item
+        android:drawable="@drawable/logo_800"
+        android:gravity="center" />
 </layer-list>
