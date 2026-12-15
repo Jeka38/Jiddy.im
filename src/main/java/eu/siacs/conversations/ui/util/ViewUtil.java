@@ -22,13 +22,25 @@ import me.drakeet.support.toast.ToastCompat;
 public class ViewUtil {
 
     public static void view(Context context, Uri uri) {
+        view(context, uri, null);
+    }
+
+    /**
+     * Opens a link. {@code mimeHint} names the type the caller already knows (a message preview
+     * knows whether it drew a picture or a video), which matters for a URL without an extension:
+     * {@link MimeUtils#guessMimeTypeFromUri} returns {@code null} for it and the link would go to an
+     * external app even though it is an image we are already showing.
+     */
+    public static void view(final Context context, final Uri uri, final String mimeHint) {
         String scheme = uri.getScheme();
         if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-            String mime = MimeUtils.guessMimeTypeFromUri(context, uri);
+            String mime = mimeHint != null ? mimeHint : MimeUtils.guessMimeTypeFromUri(context, uri);
             if (mime == null) {
                 mime = "*/*";
             }
-            if (mime.startsWith("image/") && PreferenceManager.getDefaultSharedPreferences(context).getBoolean("internal_media_viewer", context.getResources().getBoolean(R.bool.internal_media_viewer))) {
+            final boolean internalViewer = PreferenceManager.getDefaultSharedPreferences(context)
+                    .getBoolean("internal_media_viewer", context.getResources().getBoolean(R.bool.internal_media_viewer));
+            if (mime.startsWith("image/") && internalViewer) {
                 final Intent intent = new Intent(context, MediaViewerActivity.class);
                 intent.putExtra("image", uri);
                 try {
@@ -36,15 +48,11 @@ public class ViewUtil {
                 } catch (ActivityNotFoundException e) {
                     //ignored
                 }
-            } else if (mime.startsWith("video/") && PreferenceManager.getDefaultSharedPreferences(context).getBoolean("internal_media_viewer", context.getResources().getBoolean(R.bool.internal_media_viewer))) {
-                final Intent intent = new Intent(context, MediaViewerActivity.class);
-                intent.putExtra("video", uri);
-                try {
-                    context.startActivity(intent);
-                } catch (ActivityNotFoundException e) {
-                    //ignored
-                }
             } else {
+                // A remote video is not sent to the internal viewer: it sizes the player with
+                // MediaMetadataRetriever.setDataSource(context, uri), which only takes local and
+                // content URIs, so it would throw and fall back to an external app anyway. Give the
+                // external app the video MIME (not */*) so it picks a player instead of a browser.
                 final Intent openIntent = new Intent(Intent.ACTION_VIEW);
                 openIntent.setDataAndType(uri, mime);
                 try {
@@ -53,7 +61,9 @@ public class ViewUtil {
                     ToastCompat.makeText(context, R.string.no_application_found_to_open_file, ToastCompat.LENGTH_SHORT).show();
                 }
             }
-        } else {
+            return;
+        }
+        {
             final Intent openIntent = new Intent(Intent.ACTION_VIEW);
             String mime = MimeUtils.guessMimeTypeFromUri(context, uri);
             if (mime != null) {

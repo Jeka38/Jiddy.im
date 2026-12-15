@@ -1203,6 +1203,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.codeScroll.setVisibility(View.GONE);
         viewHolder.messageBody.setVisibility(View.GONE);
         viewHolder.images.setVisibility(View.GONE);
+        if (viewHolder.mediaduration != null) {
+            // A recycled row may still carry the runtime of a previous video message.
+            viewHolder.mediaduration.setVisibility(View.GONE);
+        }
 
         viewHolder.messageBody.setMinWidth(0);
         viewHolder.messageBody.setMaxWidth(Integer.MAX_VALUE);
@@ -1223,51 +1227,69 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
             String trimmedBody = message.getBody().trim();
             String resolvedImageUrl = extractFirstImageUrl(trimmedBody);
-            if (resolvedImageUrl == null) {
+            final String resolvedVideoUrl = resolvedImageUrl == null ? extractFirstVideoUrl(trimmedBody) : null;
+            if (resolvedImageUrl == null && resolvedVideoUrl == null) {
                 final String firstUrl = extractFirstUrl(trimmedBody);
                 if (firstUrl != null && firstUrl.length() * 100 >= trimmedBody.length() * 60) {
                     resolvedImageUrl = firstUrl;
                 }
             }
             final String imageUrl = resolvedImageUrl;
+            final boolean previewIsVideo = resolvedVideoUrl != null;
 
-            if (imageUrl != null) {
-                viewHolder.images.setVisibility(View.GONE);
-                viewHolder.image.setImageDrawable(null);
-                final float target_size = activity.getResources().getDimension(R.dimen.image_preview_width);
+            if (imageUrl != null || previewIsVideo) {
+                final String previewUrl = imageUrl != null ? imageUrl : resolvedVideoUrl;
+                viewHolder.images.setVisibility(View.VISIBLE);
+                viewHolder.image.setVisibility(View.VISIBLE);
+                if (viewHolder.play_button != null) {
+                    viewHolder.play_button.setVisibility(previewIsVideo ? View.VISIBLE : View.GONE);
+                }
+                final float targetSize = activity.getResources().getDimension(R.dimen.image_preview_width);
+                if (previewIsVideo) {
+                    // Glide cannot decode a frame out of a remote video, so a video link gets the
+                    // same fixed 16:9 placeholder a not-yet-downloaded video message gets, with the
+                    // play badge telling the user what it is; the tap opens it in the viewer.
+                    imagePreviewLayout((int) targetSize, Math.round(targetSize * 9f / 16f), viewHolder.image);
+                } else {
+                    viewHolder.image.setImageDrawable(null);
+                    Glide.with(activity)
+                            .load(previewUrl)
+                            .override((int) targetSize)
+                            .centerInside()
+                            .listener(new RequestListener<Drawable>() {
+                                @Override
+                                public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                                    viewHolder.images.setVisibility(View.GONE);
+                                    return false;
+                                }
 
-                Glide.with(activity)
-                        .load(imageUrl)
-                        .override((int) target_size)
-                        .centerInside()
-                        .listener(new RequestListener<Drawable>() {
-                            @Override
-                            public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
-                                viewHolder.images.setVisibility(View.GONE);
-                                return false;
-                            }
+                                @Override
+                                public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                                    viewHolder.images.setVisibility(View.VISIBLE);
+                                    viewHolder.image.setVisibility(View.VISIBLE);
 
-                            @Override
-                            public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-                                viewHolder.images.setVisibility(View.VISIBLE);
-                                viewHolder.image.setVisibility(View.VISIBLE);
+                                    int intrinsicWidth = resource.getIntrinsicWidth();
+                                    int intrinsicHeight = resource.getIntrinsicHeight();
 
-                                int intrinsicWidth = resource.getIntrinsicWidth();
-                                int intrinsicHeight = resource.getIntrinsicHeight();
+                                    imagePreviewLayout(intrinsicWidth, intrinsicHeight, viewHolder.image);
 
-                                imagePreviewLayout(intrinsicWidth, intrinsicHeight, viewHolder.image);
+                                    ViewGroup.LayoutParams params = viewHolder.image.getLayoutParams();
+                                    LinearLayout.LayoutParams containerLayoutParams = new LinearLayout.LayoutParams(params.width, params.height);
+                                    containerLayoutParams.setMargins(0, (int) (metrics.density * 4), 0, (int) (metrics.density * 4));
+                                    viewHolder.images.setLayoutParams(containerLayoutParams);
 
-                                ViewGroup.LayoutParams params = viewHolder.image.getLayoutParams();
-                                LinearLayout.LayoutParams containerLayoutParams = new LinearLayout.LayoutParams(params.width, params.height);
-                                containerLayoutParams.setMargins(0, (int) (metrics.density * 4), 0, (int) (metrics.density * 4));
-                                viewHolder.images.setLayoutParams(containerLayoutParams);
+                                    return false;
+                                }
+                            })
+                            .into(viewHolder.image);
+                }
 
-                                return false;
-                            }
-                        })
-                        .into(viewHolder.image);
-
-                viewHolder.image.setOnClickListener(v -> ViewUtil.view(activity, Uri.parse(imageUrl)));
+                final String previewMimeHint = previewIsVideo ? "video/*" : "image/*";
+                final Runnable openPreview = () -> ViewUtil.view(activity, Uri.parse(previewUrl), previewMimeHint);
+                viewHolder.image.setOnClickListener(v -> openPreview.run());
+                if (viewHolder.play_button != null) {
+                    wirePreview(viewHolder.play_button, v -> openPreview.run(), null);
+                }
             }
 
             // Обработка текста сообщения
@@ -1325,6 +1347,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 bodyView = viewHolder.codeBody;
             } else {
                 bodyView = viewHolder.messageBody;
+                bodyView.setAutoLinkMask(0);
+                bodyView.setMovementMethod(textBodyMovementMethod());
             }
             bodyView.setText(body);
         } else {
@@ -1339,6 +1363,36 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     /** A code block taller than this scrolls inside the card instead of stretching the row. */
     private static final float CODE_SCROLL_MAX_DP = 280f;
 
+    /**
+     * Movement method for a message body of plain text. An {@code http(s)} URL is handed to {@link
+     * ViewUtil#view}, so a link to an image or a video that was pasted as text opens in the internal
+     * viewer instead of an external app (a bare {@link android.text.style.URLSpan} starts an {@code
+     * ACTION_VIEW} that never consults the viewer preference). Anything else returns {@code false},
+     * which lets the library run the span's own click — that keeps {@code mailto:}, {@code tel:} and
+     * {@code xmpp:} working. The code block keeps the plain singleton: its {@code CopyClickSpan} is a
+     * {@code ClickableSpan} whose "text" is the code, so intercepting it would replace tap-to-copy.
+     */
+    private BetterLinkMovementMethod textBodyMovementMethod() {
+        if (mTextBodyMovementMethod == null) {
+            mTextBodyMovementMethod = BetterLinkMovementMethod.newInstance()
+                    .setOnLinkClickListener((view, url) -> {
+                        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                            return false;
+                        }
+                        try {
+                            ViewUtil.view(view.getContext(), Uri.parse(url));
+                        } catch (final Exception e) {
+                            Log.d(Config.LOGTAG, "could not open " + url + ": " + e.getMessage());
+                            return false;
+                        }
+                        return true;
+                    });
+        }
+        return mTextBodyMovementMethod;
+    }
+
+    private BetterLinkMovementMethod mTextBodyMovementMethod;
+
     private int maxCodeScrollHeight() {
         return Math.round(CODE_SCROLL_MAX_DP * metrics.density);
     }
@@ -1352,12 +1406,39 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     private int codeTouchSlop = -1;
 
+    /**
+     * Extensions that the chat shows as an inline image preview. A pasted link is matched only by
+     * its extension, because nothing else about it is known without a network round trip, so the
+     * list has to be explicit; {@code avif} and {@code jxl} are modern formats the platform decodes.
+     */
+    private static final String IMAGE_EXTENSIONS =
+            "jpg|jpeg|png|gif|webp|bmp|tiff|ico|heif|heic|apng|avif|jxl";
+
+    /**
+     * Extensions that are a video, not a picture. {@code webm} used to sit in the image list, so a
+     * pasted link to a video was handed to Glide, which cannot decode it: the preview stayed empty
+     * and only the raw text was left. Videos get their own preview (a thumbnail plus the play badge)
+     * and open through the internal player when it is enabled.
+     */
+    private static final String VIDEO_EXTENSIONS = "mp4|m4v|mov|webm|mkv|3gp|3gpp|ogv|avi|m2ts";
+
     private String extractFirstImageUrl(String text) {
-        if (text == null) return null;
-        Pattern pattern = Pattern.compile("(?i)(http|https)://[^\\s]+?\\.(jpg|jpeg|png|gif|webp|bmp|tiff|ico|webm|heif|heic|apng)(?:\\?.*?)?(?=\\s|$)");
-        Matcher matcher = pattern.matcher(text);
+        return extractFirstUrlWithExtension(text, IMAGE_EXTENSIONS);
+    }
+
+    private String extractFirstVideoUrl(String text) {
+        return extractFirstUrlWithExtension(text, VIDEO_EXTENSIONS);
+    }
+
+    private static String extractFirstUrlWithExtension(final String text, final String extensions) {
+        if (text == null) {
+            return null;
+        }
+        final Pattern pattern = Pattern.compile(
+                "(?i)(https?://[^\\s]+?\\.(" + extensions + "))(?:\\?.*?)?(?=\\s|$|[.,;:!?)}\\]])");
+        final Matcher matcher = pattern.matcher(text);
         if (matcher.find()) {
-            return matcher.group();
+            return matcher.group(1);
         }
         return null;
     }
