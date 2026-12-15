@@ -694,13 +694,20 @@ public class FileBackend {
     }
 
     public long getUriSize(final Uri uri) {
+        // getColumnIndex may be -1 and getLong may still throw IllegalStateException when the
+        // provider's window is not readable yet, so both are handled instead of escaping (this ran
+        // on the attach thread and crashed the upload).
         Cursor cursor = null;
         try {
             cursor = mXmppConnectionService.getContentResolver().query(uri, null, null, null, null);
             if (cursor != null && cursor.moveToFirst()) {
-                int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
-                return cursor.getLong(sizeIndex);
+                final int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (sizeIndex >= 0) {
+                    return cursor.getLong(sizeIndex);
+                }
             }
+        } catch (final Exception e) {
+            Log.d(Config.LOGTAG, "could not read size of " + uri + ": " + e.getMessage());
         } finally {
             if (cursor != null) {
                 cursor.close();
@@ -902,7 +909,7 @@ public class FileBackend {
                              .getContentResolver()
                              .query(uri, projection, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
-                filename = cursor.getString(0);
+                filename = valueOrNull(cursor, OpenableColumns.DISPLAY_NAME);
             }
         } catch (final Exception e) {
             filename = null;
@@ -972,13 +979,28 @@ public class FileBackend {
     }
 
     private String getExtensionFromUri(final Uri uri) {
-        final String[] projection = {MediaStore.MediaColumns.DATA};
         String filename = null;
-        try (final Cursor cursor = mXmppConnectionService.getContentResolver().query(uri, projection, null, null, null)) {
+        // Ask for the display name and the path/extension columns, then read by column index. The
+        // previous version asked for MediaStore.MediaColumns.DATA and did cursor.getString(0): a
+        // provider that does not return that column (or returns a window that cannot be read, see
+        // below) then threw out of the try block and crashed the attachment. Both a failing query
+        // and a failing read are expected here, because the recorder may hand us a brand new row
+        // while its CursorWindow is still filling up.
+        final String[] projection = {OpenableColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATA};
+        try (final Cursor cursor = mXmppConnectionService
+                .getContentResolver()
+                .query(uri, projection, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
-                filename = cursor.getString(0);
+                filename = valueOrNull(cursor, OpenableColumns.DISPLAY_NAME);
+                if (filename == null) {
+                    filename = valueOrNull(cursor, MediaStore.MediaColumns.DATA);
+                }
             }
-        } catch (final SecurityException | IllegalArgumentException e) {
+        } catch (final Exception e) {
+            // SecurityException, IllegalArgumentException (unknown column) and IllegalStateException
+            // ("Couldn't read row N, col M from CursorWindow") all mean the same thing to us: no name
+            // is available from the provider, so fall back to the URI itself below.
+            Log.d(Config.LOGTAG, "could not read extension from " + uri + ": " + e.getMessage());
             filename = null;
         }
         if (filename == null) {
@@ -989,6 +1011,23 @@ public class FileBackend {
         }
         final int pos = filename == null ? -1 : filename.lastIndexOf('.');
         return pos > 0 ? filename.substring(pos + 1) : null;
+    }
+
+    /**
+     * Reads a string column by name, tolerating a provider that does not offer it and a cursor whose
+     * window can no longer be read.
+     */
+    private static String valueOrNull(final Cursor cursor, final String column) {
+        final int index = cursor.getColumnIndex(column);
+        if (index < 0) {
+            return null;
+        }
+        try {
+            return cursor.getString(index);
+        } catch (final Exception e) {
+            Log.d(Config.LOGTAG, "could not read column " + column + ": " + e.getMessage());
+            return null;
+        }
     }
 
     private void copyImageToPrivateStorage(File file, Uri image, int sampleSize) throws FileCopyException, ImageCompressionException {
