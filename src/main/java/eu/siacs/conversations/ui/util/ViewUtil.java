@@ -40,26 +40,27 @@ public class ViewUtil {
             }
             final boolean internalViewer = PreferenceManager.getDefaultSharedPreferences(context)
                     .getBoolean("internal_media_viewer", context.getResources().getBoolean(R.bool.internal_media_viewer));
-            if (mime.startsWith("image/") && internalViewer) {
+            // A remote picture and a remote video both open in the internal viewer when it is on.
+            // The video used to be handed to an external app because the viewer sized the player with
+            // MediaMetadataRetriever.setDataSource(context, uri); the viewer now falls back to the
+            // player's own metadata for an http(s) source, so the internal player can stream it.
+            if ((mime.startsWith("image/") || mime.startsWith("video/")) && internalViewer) {
                 final Intent intent = new Intent(context, MediaViewerActivity.class);
-                intent.putExtra("image", uri);
+                intent.putExtra(mime.startsWith("video/") ? "video" : "image", uri);
                 try {
                     context.startActivity(intent);
+                    return;
                 } catch (ActivityNotFoundException e) {
-                    //ignored
+                    // Fall through to the external app below.
                 }
-            } else {
-                // A remote video is not sent to the internal viewer: it sizes the player with
-                // MediaMetadataRetriever.setDataSource(context, uri), which only takes local and
-                // content URIs, so it would throw and fall back to an external app anyway. Give the
-                // external app the video MIME (not */*) so it picks a player instead of a browser.
-                final Intent openIntent = new Intent(Intent.ACTION_VIEW);
-                openIntent.setDataAndType(uri, mime);
-                try {
-                    context.startActivity(openIntent);
-                } catch (final ActivityNotFoundException e) {
-                    ToastCompat.makeText(context, R.string.no_application_found_to_open_file, ToastCompat.LENGTH_SHORT).show();
-                }
+            }
+            // Give the external app the video MIME (not */*) so it picks a player instead of a browser.
+            final Intent openIntent = new Intent(Intent.ACTION_VIEW);
+            openIntent.setDataAndType(uri, mime);
+            try {
+                context.startActivity(openIntent);
+            } catch (final ActivityNotFoundException e) {
+                ToastCompat.makeText(context, R.string.no_application_found_to_open_file, ToastCompat.LENGTH_SHORT).show();
             }
             return;
         }

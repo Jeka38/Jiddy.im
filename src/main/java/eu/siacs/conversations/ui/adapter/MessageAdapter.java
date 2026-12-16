@@ -1,6 +1,7 @@
 package eu.siacs.conversations.ui.adapter;
 
 import static android.view.View.GONE;
+import static android.view.View.VISIBLE;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static de.monocles.mod.Util.getReadmakerType;
 import static eu.siacs.conversations.entities.Message.DELETED_MESSAGE_BODY;
@@ -28,10 +29,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Handler;
@@ -52,6 +55,7 @@ import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.LruCache;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -95,12 +99,15 @@ import java.lang.ref.WeakReference;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -129,6 +136,7 @@ import eu.siacs.conversations.parser.IqParser;
 import eu.siacs.conversations.services.AudioPlayer;
 import eu.siacs.conversations.services.MessageArchiveService;
 import eu.siacs.conversations.services.NotificationService;
+import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.ConversationFragment;
 import eu.siacs.conversations.ui.ConversationsActivity;
 import eu.siacs.conversations.ui.XmppActivity;
@@ -148,6 +156,7 @@ import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.Emoticons;
 import eu.siacs.conversations.utils.GeoHelper;
+import eu.siacs.conversations.utils.LinkPreviewProbe;
 import eu.siacs.conversations.utils.MessageUtils;
 import eu.siacs.conversations.utils.RichPreview;
 import eu.siacs.conversations.utils.StylingHelper;
@@ -1203,6 +1212,16 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.codeScroll.setVisibility(View.GONE);
         viewHolder.messageBody.setVisibility(View.GONE);
         viewHolder.images.setVisibility(View.GONE);
+        // Hiding the container is not enough: the ImageView still holds the bitmap (and the Glide
+        // target) of whatever message used this recycled row before. A video link draws no bitmap of
+        // its own, so without this the previous picture showed through under the play badge.
+        clearPreviewImage(viewHolder);
+        if (viewHolder.play_button != null) {
+            // The play badge keeps the click of the message that last used this row, and the check in
+            // getView relies on that click meaning "this row is a video link right now". Drop it here
+            // so a recycled row cannot inherit a stale action; the branches below reinstall their own.
+            viewHolder.play_button.setOnClickListener(null);
+        }
         if (viewHolder.mediaduration != null) {
             // A recycled row may still carry the runtime of a previous video message.
             viewHolder.mediaduration.setVisibility(View.GONE);
@@ -1226,12 +1245,35 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             viewHolder.messageBody.setVisibility(View.VISIBLE);
 
             String trimmedBody = message.getBody().trim();
-            String resolvedImageUrl = extractFirstImageUrl(trimmedBody);
-            final String resolvedVideoUrl = resolvedImageUrl == null ? extractFirstVideoUrl(trimmedBody) : null;
-            if (resolvedImageUrl == null && resolvedVideoUrl == null) {
+            // The whole automatic link/media preview hangs off show_links_inside: with it off nothing
+            // is classified, nothing is fetched and no card is drawn, so a chat with the option
+            // disabled makes no request for a pasted link at all.
+            String resolvedImageUrl = null;
+            String resolvedVideoUrl = null;
+            // How the first link in the body was classified, or null while that is still unknown.
+            LinkPreviewProbe.Kind linkKind = null;
+            if (mShowLinksInside) {
+                resolvedImageUrl = extractFirstImageUrl(trimmedBody);
+                resolvedVideoUrl = resolvedImageUrl == null ? extractFirstVideoUrl(trimmedBody) : null;
                 final String firstUrl = extractFirstUrl(trimmedBody);
-                if (firstUrl != null && firstUrl.length() * 100 >= trimmedBody.length() * 60) {
-                    resolvedImageUrl = firstUrl;
+                if (firstUrl != null) {
+                    linkKind = LinkPreviewProbe.cached(firstUrl);
+                    // An extension-less link may still be a picture. Only a message whose body is
+                    // basically just that link grows an inline image, so a link quoted inside prose
+                    // never does.
+                    final boolean bodyIsMostlyTheLink = firstUrl.length() * 100 >= trimmedBody.length() * 60;
+                    if (resolvedImageUrl == null && resolvedVideoUrl == null && bodyIsMostlyTheLink) {
+                        if (linkKind == LinkPreviewProbe.Kind.IMAGE) {
+                            resolvedImageUrl = firstUrl;
+                        } else if (linkKind == LinkPreviewProbe.Kind.VIDEO) {
+                            resolvedVideoUrl = firstUrl;
+                        }
+                    }
+                    if (linkKind == null) {
+                        // Unknown: one cached HEAD decides. The rebind it schedules lands either on the
+                        // inline preview or on the metadata card, whichever the answer calls for.
+                        probeLinkForPreview(message, viewHolder, firstUrl);
+                    }
                 }
             }
             final String imageUrl = resolvedImageUrl;
@@ -1246,11 +1288,23 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 }
                 final float targetSize = activity.getResources().getDimension(R.dimen.image_preview_width);
                 if (previewIsVideo) {
-                    // Glide cannot decode a frame out of a remote video, so a video link gets the
-                    // same fixed 16:9 placeholder a not-yet-downloaded video message gets, with the
-                    // play badge telling the user what it is; the tap opens it in the viewer.
-                    imagePreviewLayout((int) targetSize, Math.round(targetSize * 9f / 16f), viewHolder.image);
+                    // A remote video has no frame Glide can decode (its video decoder only takes local
+                    // sources), but MediaMetadataRetriever accepts an http(s) source. The first frame
+                    // is fetched once and cached with its own size, so a rebind draws it straight away
+                    // instead of flashing the 16:9 placeholder and then jumping to the real aspect.
+                    final Bitmap frame = cachedVideoFrame(previewUrl);
+                    if (frame != null) {
+                        viewHolder.image.setBackgroundColor(0x00000000);
+                        viewHolder.image.setImageBitmap(frame);
+                        applyPreviewLayout(viewHolder, frame.getWidth(), frame.getHeight());
+                    } else {
+                        viewHolder.image.setBackgroundColor(0x22000000);
+                        viewHolder.image.setImageDrawable(null);
+                        applyPreviewLayout(viewHolder, (int) targetSize, Math.round(targetSize * 9f / 16f));
+                        loadRemoteVideoThumbnail(viewHolder, previewUrl);
+                    }
                 } else {
+                    viewHolder.image.setBackgroundColor(0x00000000);
                     viewHolder.image.setImageDrawable(null);
                     Glide.with(activity)
                             .load(previewUrl)
@@ -1267,17 +1321,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                                 public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
                                     viewHolder.images.setVisibility(View.VISIBLE);
                                     viewHolder.image.setVisibility(View.VISIBLE);
-
-                                    int intrinsicWidth = resource.getIntrinsicWidth();
-                                    int intrinsicHeight = resource.getIntrinsicHeight();
-
-                                    imagePreviewLayout(intrinsicWidth, intrinsicHeight, viewHolder.image);
-
-                                    ViewGroup.LayoutParams params = viewHolder.image.getLayoutParams();
-                                    LinearLayout.LayoutParams containerLayoutParams = new LinearLayout.LayoutParams(params.width, params.height);
-                                    containerLayoutParams.setMargins(0, (int) (metrics.density * 4), 0, (int) (metrics.density * 4));
-                                    viewHolder.images.setLayoutParams(containerLayoutParams);
-
+                                    applyPreviewLayout(viewHolder, resource.getIntrinsicWidth(), resource.getIntrinsicHeight());
                                     return false;
                                 }
                             })
@@ -1290,10 +1334,20 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 if (viewHolder.play_button != null) {
                     wirePreview(viewHolder.play_button, v -> openPreview.run(), null);
                 }
+            } else if (linkKind == LinkPreviewProbe.Kind.OTHER) {
+                // No inline image/video preview, and the link is known not to be media, so an ordinary
+                // web page can get the metadata card when the user enabled it. The two are mutually
+                // exclusive: the card hides the images container. While the kind is still unknown (a
+                // probe is in flight) the card is deferred to the rebind that probe schedules — firing
+                // it now would make Jsoup download a file that is about to become an image preview.
+                displayRichLinkMessage(viewHolder, message, darkBackground);
+            } else {
+                viewHolder.richlinkview.setVisibility(GONE);
             }
 
             // Обработка текста сообщения
             SpannableStringBuilder body = getSpannableBody(message);
+
             final int meCommandIndex = message.getMeCommandIndex();
             final boolean hasMeCommand = meCommandIndex >= 0;
             final SpannableString nick = UIHelper.getColoredUsername(activity.xmppConnectionService, message);
@@ -1360,8 +1414,90 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         }
     }
 
+    /**
+     * The MIME a link already implies from its extension, or {@code null} when it says nothing.
+     * Used so a tap on a media URL goes to the internal viewer instead of an external app.
+     */
+    private static String mimeHintForUrl(final String url) {
+        if (url == null) {
+            return null;
+        }
+        final int query = url.indexOf('?');
+        final String path = (query < 0 ? url : url.substring(0, query)).toLowerCase(Locale.ROOT);
+        final int dot = path.lastIndexOf('.');
+        final int slash = path.lastIndexOf('/');
+        if (dot < 0 || dot < slash) {
+            return null;
+        }
+        final String extension = path.substring(dot + 1);
+        if (("|" + LinkPreviewProbe.IMAGE_EXTENSIONS + "|").contains("|" + extension + "|")) {
+            return "image/*";
+        }
+        if (("|" + LinkPreviewProbe.VIDEO_EXTENSIONS + "|").contains("|" + extension + "|")) {
+            return "video/*";
+        }
+        return null;
+    }
+
     /** A code block taller than this scrolls inside the card instead of stretching the row. */
     private static final float CODE_SCROLL_MAX_DP = 280f;
+
+    /**
+     * Detaches whatever bitmap a recycled row's preview still shows, so a message that draws no
+     * bitmap of its own (a video link, a file, plain text) cannot inherit the previous message's
+     * picture. The Glide target is cleared too, which cancels an in-flight request for the old URL.
+     */
+    private void clearPreviewImage(final ViewHolder viewHolder) {
+        if (viewHolder.image == null) {
+            return;
+        }
+        // Invalidate a frame that a video-thumbnail thread may still be fetching: without this the
+        // stale frame would be applied to this recycled row and show another message's picture.
+        viewHolder.image.setTag(R.id.TAG_VIDEO_PREVIEW_TOKEN, null);
+        Glide.with(activity).clear(viewHolder.image);
+        viewHolder.image.setImageDrawable(null);
+        viewHolder.image.setBackgroundColor(0x00000000);
+    }
+
+    /**
+     * Classifies an extension-less link off the UI thread and, when it turns out to be a picture,
+     * rebinds the row so the preview appears. Nothing is shown otherwise.
+     *
+     * <p>The row is compared by {@link Message#getUuid()} rather than by identity, because the adapter
+     * gives back a recycled row that may have been bound to another message meanwhile. The probe is
+     * cached in {@link LinkPreviewProbe}, so calling this on every bind is cheap: only the first bind
+     * of a URL touches the network.
+     */
+    private void probeLinkForPreview(final Message message, final ViewHolder viewHolder, final String url) {
+        final XmppConnectionService service = activity.xmppConnectionService;
+        if (service == null || service.getAccounts().isEmpty()) {
+            // Nothing to probe with yet; the next bind (after the accounts load) will try again.
+            return;
+        }
+        final String uuid = message.getUuid();
+        if (url == null || !pendingLinkProbes.add(url)) {
+            // A probe for this link is already queued; its rebind will pick up the answer.
+            return;
+        }
+        service.mWebPreviewExecutor.execute(() -> {
+            pendingLinkProbes.remove(url);
+            final LinkPreviewProbe.Kind kind = LinkPreviewProbe.resolve(url, service);
+            // Anything but image/video is a plain link, so there is nothing to draw. A null answer
+            // means another row is already probing this link, and that probe rebinds the rows.
+            if (kind != LinkPreviewProbe.Kind.IMAGE && kind != LinkPreviewProbe.Kind.VIDEO) {
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                // A recycled row may have been bound to another message while the probe was in flight.
+                if (uuid != null && uuid.equals(viewHolder.boundUuid)) {
+                    notifyDataSetChanged();
+                }
+            });
+        });
+    }
+
+    /** Links with a probe queued on the preview executor, so a rebind storm does not enqueue more. */
+    private final Set<String> pendingLinkProbes = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
     /**
      * Movement method for a message body of plain text. An {@code http(s)} URL is handed to {@link
@@ -1380,7 +1516,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                             return false;
                         }
                         try {
-                            ViewUtil.view(view.getContext(), Uri.parse(url));
+                            // Pass the type the message body already told us (a link that ends in
+                            // .mp4 is a video), so ViewUtil picks the internal player instead of an
+                            // external app for an extension-less or ambiguous URL.
+                            ViewUtil.view(view.getContext(), Uri.parse(url), mimeHintForUrl(url));
                         } catch (final Exception e) {
                             Log.d(Config.LOGTAG, "could not open " + url + ": " + e.getMessage());
                             return false;
@@ -1407,12 +1546,11 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     private int codeTouchSlop = -1;
 
     /**
-     * Extensions that the chat shows as an inline image preview. A pasted link is matched only by
-     * its extension, because nothing else about it is known without a network round trip, so the
-     * list has to be explicit; {@code avif} and {@code jxl} are modern formats the platform decodes.
+     * Extensions that the chat shows as an inline image preview. The lists live in {@link
+     * LinkPreviewProbe}, so the body scanner here and the link classifier there cannot drift apart: a
+     * pasted link is matched only by its extension, and anything else is resolved once by the probe.
      */
-    private static final String IMAGE_EXTENSIONS =
-            "jpg|jpeg|png|gif|webp|bmp|tiff|ico|heif|heic|apng|avif|jxl";
+    private static final String IMAGE_EXTENSIONS = LinkPreviewProbe.IMAGE_EXTENSIONS;
 
     /**
      * Extensions that are a video, not a picture. {@code webm} used to sit in the image list, so a
@@ -1420,7 +1558,161 @@ public class MessageAdapter extends ArrayAdapter<Message> {
      * and only the raw text was left. Videos get their own preview (a thumbnail plus the play badge)
      * and open through the internal player when it is enabled.
      */
-    private static final String VIDEO_EXTENSIONS = "mp4|m4v|mov|webm|mkv|3gp|3gpp|ogv|avi|m2ts";
+    private static final String VIDEO_EXTENSIONS = LinkPreviewProbe.VIDEO_EXTENSIONS;
+
+    /**
+     * Longest side a cached first frame is kept at. A full 1080×1920 frame is ~7.9 MB as ARGB_8888,
+     * which is larger than any sane cache budget — {@code LruCache} evicts an entry bigger than
+     * {@code maxSize} the moment it is put in, which is why the preview restarted on every scroll.
+     * The frame is only ever drawn at preview width, so it is downscaled before it is stored.
+     */
+    private static final int VIDEO_FRAME_MAX_SIDE = 720;
+
+    /**
+     * First frames of remote videos, kept so scrolling does not download the same video again. The
+     * bitmap is shared between rows, so it must never be recycled; entries are evicted by size. The
+     * budget is a fraction of the heap so it can hold several frames, not just one.
+     */
+    private final LruCache<String, Bitmap> videoThumbnailCache = new LruCache<String, Bitmap>(videoFrameCacheSize()) {
+        @Override
+        protected int sizeOf(final String key, final Bitmap value) {
+            return value.getByteCount();
+        }
+    };
+
+    private static int videoFrameCacheSize() {
+        final int eighthOfHeap = (int) (Runtime.getRuntime().maxMemory() / 8);
+        // Never below 8 MB so at least a few downscaled frames fit, never above 32 MB.
+        return Math.max(8 * 1024 * 1024, Math.min(eighthOfHeap, 32 * 1024 * 1024));
+    }
+
+    /** Scales a decoded frame down so it fits the cache and the preview width; never up. */
+    private static Bitmap scaleVideoFrame(final Bitmap frame) {
+        final int maxSide = Math.max(frame.getWidth(), frame.getHeight());
+        if (maxSide <= VIDEO_FRAME_MAX_SIDE) {
+            return frame;
+        }
+        final float scale = VIDEO_FRAME_MAX_SIDE / (float) maxSide;
+        final int w = Math.max(1, Math.round(frame.getWidth() * scale));
+        final int h = Math.max(1, Math.round(frame.getHeight() * scale));
+        final Bitmap scaled = Bitmap.createScaledBitmap(frame, w, h, true);
+        if (scaled != frame) {
+            frame.recycle();
+        }
+        return scaled;
+    }
+
+    /** A row waiting for the first frame of a video, with the token that row is currently showing. */
+    private static final class VideoFrameWaiter {
+        final ViewHolder viewHolder;
+        final Object token;
+
+        VideoFrameWaiter(final ViewHolder viewHolder, final Object token) {
+            this.viewHolder = viewHolder;
+            this.token = token;
+        }
+    }
+
+    /**
+     * Rows waiting for a frame, keyed by URL, plus the URLs with a fetch running. Several messages
+     * can carry the same link: the second row must not start a second download, but it must still get
+     * the frame when it arrives — the old code returned early and left that row as a blank box.
+     * Guarded by its own monitor, because the fetch thread and the UI thread both touch it.
+     */
+    private final Map<String, List<VideoFrameWaiter>> videoFrameWaiters = new HashMap<>();
+    /**
+     * URLs whose first frame could not be read. {@code MediaMetadataRetriever} fails on some hosts
+     * ({@code setDataSource failed: status = 0x80000000}); without remembering that, every rebind of
+     * the row started the fetch again, which is what made the preview restart while scrolling.
+     */
+    private final Set<String> videoFrameFailures = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+    /** The first frame of {@code url} if it is already in the cache, else {@code null}. */
+    private Bitmap cachedVideoFrame(final String url) {
+        final Bitmap frame = videoThumbnailCache.get(url);
+        return frame != null && !frame.isRecycled() ? frame : null;
+    }
+
+    private void loadRemoteVideoThumbnail(final ViewHolder viewHolder, final String url) {
+        final ImageView image = viewHolder.image;
+        final Object token = new Object();
+        image.setTag(R.id.TAG_VIDEO_PREVIEW_TOKEN, token);
+        if (videoFrameFailures.contains(url)) {
+            // Reading this frame already failed (MediaMetadataRetriever rejects some hosts). Do not
+            // retry on every rebind; the dark placeholder stays and the tap still opens the video.
+            return;
+        }
+        synchronized (videoFrameWaiters) {
+            final List<VideoFrameWaiter> waiters = videoFrameWaiters.get(url);
+            if (waiters != null) {
+                // A fetch for this video is already running. Register this row as well so it receives
+                // the frame too — two messages can carry the same link, and the earlier version only
+                // ever painted the first of them.
+                waiters.add(new VideoFrameWaiter(viewHolder, token));
+                return;
+            }
+            final List<VideoFrameWaiter> started = new ArrayList<>();
+            started.add(new VideoFrameWaiter(viewHolder, token));
+            videoFrameWaiters.put(url, started);
+        }
+        new Thread(() -> {
+            Bitmap frame = null;
+            MediaMetadataRetriever retriever = null;
+            try {
+                retriever = new MediaMetadataRetriever();
+                // Some hosts refuse a request without a client header, which surfaces as
+                // setDataSource failed: status = 0x80000000. The player's own User-Agent is used so
+                // the server treats this the same as the in-chat player.
+                final Map<String, String> headers = new HashMap<>();
+                headers.put("User-Agent", activity.xmppConnectionService.getIqGenerator().getUserAgent());
+                retriever.setDataSource(url, headers);
+                frame = retriever.getFrameAtTime(0);
+            } catch (final Exception e) {
+                Log.d(Config.LOGTAG, "could not read a frame of " + url + ": " + e.getMessage());
+            } finally {
+                if (retriever != null) {
+                    try {
+                        retriever.release();
+                    } catch (final Exception ignored) {
+                    }
+                }
+            }
+            if (frame == null) {
+                // Remember the failure so scrolling does not retry this host again and again.
+                videoFrameFailures.add(url);
+                synchronized (videoFrameWaiters) {
+                    videoFrameWaiters.remove(url);
+                }
+                return;
+            }
+            Log.d(Config.LOGTAG, "read the first frame of " + url);
+            // Downscale before caching: a full-size frame can exceed the cache budget and would be
+            // evicted immediately, which was what made every scroll restart the fetch.
+            final Bitmap scaledFrame = scaleVideoFrame(frame);
+            videoThumbnailCache.put(url, scaledFrame);
+            final List<VideoFrameWaiter> waiters;
+            synchronized (videoFrameWaiters) {
+                waiters = videoFrameWaiters.remove(url);
+            }
+            if (waiters == null) {
+                return;
+            }
+            handler.post(() -> {
+                // The frame is cached and shared between rows, so it is never recycled here.
+                for (final VideoFrameWaiter waiter : waiters) {
+                    if (!waiter.token.equals(waiter.viewHolder.image.getTag(R.id.TAG_VIDEO_PREVIEW_TOKEN))) {
+                        // That row now shows another message; the cache keeps the frame for its owner.
+                        continue;
+                    }
+                    if (!waiter.viewHolder.image.isAttachedToWindow()) {
+                        continue;
+                    }
+                    waiter.viewHolder.image.setImageBitmap(scaledFrame);
+                    applyPreviewLayout(waiter.viewHolder, scaledFrame.getWidth(), scaledFrame.getHeight());
+                }
+            });
+        }).start();
+    }
 
     private String extractFirstImageUrl(String text) {
         return extractFirstUrlWithExtension(text, IMAGE_EXTENSIONS);
@@ -1748,56 +2040,82 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     }
 
     private void displayRichLinkMessage(final ViewHolder viewHolder, final Message message, boolean darkBackground) {
+        if (viewHolder.richlinkview == null) {
+            return;
+        }
+        // A file/image message is rendered by its own display method; its body is often just the URL,
+        // and a card under the file name would be noise.
+        if (message.isFileOrImage() || message.treatAsDownloadable()) {
+            viewHolder.richlinkview.setVisibility(GONE);
+            return;
+        }
+        viewHolder.richlinkview.setVisibility(GONE);
+        if (!mShowLinksInside) {
+            return;
+        }
+        // Only a plain text message that carries a web link has anything to preview; a link the user
+        // pasted alongside other text is still worth a card, so getWebUri() (first URL in the body)
+        // is accepted next to a body that is nothing but a URL.
+        final String body = message.getBody() == null ? "" : message.getBody().trim();
+        final String candidate = message.isWebUri() ? body : message.getWebUri();
+        if (candidate == null || candidate.trim().isEmpty()) {
+            return;
+        }
+        final Uri parsed;
+        try {
+            parsed = Uri.parse(candidate.trim());
+        } catch (final Exception e) {
+            return;
+        }
+        if (parsed.getScheme() == null) {
+            return;
+        }
+        final String scheme = parsed.getScheme().toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            return;
+        }
         toggleWhisperInfo(viewHolder, message, true, darkBackground);
         viewHolder.audioPlayer.setVisibility(GONE);
         showImages(false, viewHolder);
         viewHolder.download_button.setVisibility(GONE);
         viewHolder.transfer.setVisibility(GONE);
-        String url;
-        if (message.isWebUri()) {
-            url = removeTrackingParameter(Uri.parse(message.getBody().trim())).toString();
-        } else {
-            url = removeTrackingParameter(Uri.parse(message.getWebUri())).toString();
-        }
+        final String url = removeTrackingParameter(parsed).toString();
         final String link = replaceYoutube(activity.getApplicationContext(), url);
-        Log.d(Config.LOGTAG, "Weburi body for preview: " + link);
         final boolean dataSaverDisabled = activity.xmppConnectionService.isDataSaverDisabled();
-        viewHolder.richlinkview.setVisibility(mShowLinksInside ? View.VISIBLE : GONE);
-        if (mShowLinksInside) {
-            final int color = ThemeHelper.messageTextColor(activity);
-            final float target = activity.getResources().getDimension(R.dimen.image_preview_width);
-            final int scaledH;
-            if (Math.max(100, 100) * metrics.density <= target) {
-                scaledH = (int) (100 * metrics.density);
-            } else if (Math.max(100, 100) <= target) {
-                scaledH = 100;
-            } else {
-                scaledH = (int) (100 / ((double) 100 / target));
-            }
-            LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
-            layoutParams.setMargins(0, (int) (metrics.density * 4), 0, (int) (metrics.density * 4));
-            viewHolder.richlinkview.setLayoutParams(layoutParams);
-            viewHolder.richlinkview.setMinimumHeight(scaledH);
-            final String weburl;
-            if (link.startsWith("http://") || link.startsWith("https://")) {
-                weburl = removeTrailingBracket(link);
-            } else {
-                weburl = "http://" + removeTrailingBracket(link);
-            }
-            Log.d(Config.LOGTAG, "Weburi for preview: " + weburl);
-            viewHolder.richlinkview.setLink(weburl, message.getUuid(), dataSaverDisabled, activity.xmppConnectionService, color, new RichPreview.ViewListener() {
-
-                @Override
-                public void onSuccess(boolean status) {
-                }
-
-                @Override
-                public void onError(Exception e) {
-                    e.printStackTrace();
-                    viewHolder.richlinkview.setVisibility(GONE);
-                }
-            });
+        viewHolder.richlinkview.setVisibility(VISIBLE);
+        final int color = ThemeHelper.messageTextColor(activity);
+        final float target = activity.getResources().getDimension(R.dimen.image_preview_width);
+        final int scaledH;
+        if (Math.max(100, 100) * metrics.density <= target) {
+            scaledH = (int) (100 * metrics.density);
+        } else if (Math.max(100, 100) <= target) {
+            scaledH = 100;
+        } else {
+            scaledH = (int) (100 / ((double) 100 / target));
         }
+        final LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        layoutParams.setMargins(0, (int) (metrics.density * 4), 0, (int) (metrics.density * 4));
+        viewHolder.richlinkview.setLayoutParams(layoutParams);
+        viewHolder.richlinkview.setMinimumHeight(scaledH);
+        final String weburl;
+        if (link.startsWith("http://") || link.startsWith("https://")) {
+            weburl = removeTrailingBracket(link);
+        } else {
+            weburl = "http://" + removeTrailingBracket(link);
+        }
+        viewHolder.richlinkview.setLink(weburl, message.getUuid(), dataSaverDisabled, activity.xmppConnectionService, color, new RichPreview.ViewListener() {
+
+            @Override
+            public void onSuccess(boolean status) {
+            }
+
+            @Override
+            public void onError(Exception e) {
+                // Nothing usable (no OpenGraph tags, or the host refused). Hide the card instead of
+                // leaving an empty frame; RichLinkView caches the miss so it is not retried.
+                viewHolder.richlinkview.setVisibility(GONE);
+            }
+        });
     }
 
     private void displayLocationMessage(ViewHolder viewHolder, final Message message, final boolean darkBackground, final int type) {
@@ -1939,6 +2257,19 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         viewHolder.image.setOnClickListener(v -> openDownloadable(message));
     }
+    /**
+     * Sizes the preview picture and its container together. The container has to be sized as well:
+     * it keeps the layout params of whatever message used this recycled row before, so a video after
+     * an image (or the other way round) would otherwise change size as it is scrolled past.
+     */
+    private void applyPreviewLayout(final ViewHolder viewHolder, final int w, final int h) {
+        imagePreviewLayout(w, h, viewHolder.image);
+        final ViewGroup.LayoutParams imageParams = viewHolder.image.getLayoutParams();
+        final LinearLayout.LayoutParams containerParams = new LinearLayout.LayoutParams(imageParams.width, imageParams.height);
+        containerParams.setMargins(0, (int) (metrics.density * 4), 0, (int) (metrics.density * 4));
+        viewHolder.images.setLayoutParams(containerParams);
+    }
+
     private void imagePreviewLayout(int w, int h, ImageView image) {
         final float target = activity.getResources().getDimension(R.dimen.image_preview_width);
         final int sourceWidth = w > 0 ? w : (int) target;
@@ -2267,6 +2598,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         };
 
         boolean darkBackground = activity.isDarkTheme();
+        viewHolder.boundUuid = message.getUuid();
         if (viewHolder.fileDescription != null && viewHolder.fileDescription.getVisibility() == View.VISIBLE) {
             viewHolder.fileDescription.setTextColor(ThemeHelper.getMessageTextColor(activity, darkBackground, false));
         }
@@ -2534,14 +2866,24 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         // Previews (photo/video, audio, link card) either swallow the long press themselves or
         // cover the whole bubble, so the menu used to be reachable only on the thin rim of the
         // bubble. Wire the menu to the previews; a tap keeps its own action where there is one
-        // (open a photo, play/pause or seek an audio message), and a long press always quotes.
+        // (open a photo or a link, play/pause or seek an audio message), and a long press always
+        // quotes. Only the long press is set here: the click listener of a preview is installed by
+        // the display method that knows what the row is, and overwriting it would turn a tap on a
+        // video link into "open the local file" (which for a pasted link is a different, wrong
+        // action). viewHolder.images and audioPlayer carry no click of their own.
         wirePreview(viewHolder.images, messageContextClickListener, messageContextLongClickListener);
         wirePreview(viewHolder.audioPlayer, messageContextClickListener, messageContextLongClickListener);
-        // A long click listener alone already makes a view consume the touch (View.onTouchEvent
-        // treats LONG_CLICKABLE as clickable), so the play icon used to swallow the first tap and
-        // the video only opened when the user happened to tap the thumbnail outside the icon.
-        // Give it the same click as the thumbnail: open the video.
-        wirePreview(viewHolder.play_button, v -> openDownloadable(message), messageContextLongClickListener);
+        if (viewHolder.play_button != null) {
+            if (viewHolder.play_button.hasOnClickListeners()) {
+                // The row is a video link or a not-yet-downloaded video: keep the click that the
+                // display method set, only add the long press.
+                viewHolder.play_button.setOnLongClickListener(messageContextLongClickListener);
+            } else {
+                // A play icon with no click of its own used to swallow the first tap, because a
+                // long-click listener alone already makes a view consume the touch.
+                wirePreview(viewHolder.play_button, v -> openDownloadable(message), messageContextLongClickListener);
+            }
+        }
         if (viewHolder.image != null) {
             viewHolder.image.setOnLongClickListener(messageContextLongClickListener);
         }
@@ -2885,6 +3227,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         protected ImageView play_button;
         protected TextView mediaduration;
         protected RichLinkView richlinkview;
+        /** UUID of the message this row currently shows; guards an async link probe on a recycled row. */
+        protected String boundUuid;
         protected ImageView indicator;
         protected ImageView indicatorReceived;
         protected TextView time;

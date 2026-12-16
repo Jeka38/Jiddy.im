@@ -47,6 +47,7 @@ import com.leinardi.android.speeddial.SpeedDialActionItem;
 
 import java.io.File;
 import java.io.InputStream;
+import java.util.HashMap;
 import java.util.List;
 
 import eu.siacs.conversations.Config;
@@ -337,48 +338,58 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
 
     private void DisplayVideo(final Uri uri) {
         new Thread(() -> {
+            int videoHeight = 0;
+            int videoWidth = 0;
+            int videoRotation = 0;
             try {
-                MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-                retriever.setDataSource(this, uri);
+                final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                // A remote source is not accepted by setDataSource(Context, Uri); the player can still
+                // stream it, so the size is simply left unknown and the player fills the screen.
+                if ("file".equalsIgnoreCase(uri.getScheme())) {
+                    retriever.setDataSource(this, uri);
+                } else {
+                    retriever.setDataSource(uri.toString(), new HashMap<>());
+                }
                 Bitmap bitmap = null;
-                int videoHeight;
-                int videoWidth;
                 try {
                     bitmap = retriever.getFrameAtTime(0);
                     videoHeight = bitmap.getHeight();
                     videoWidth = bitmap.getWidth();
                 } catch (Exception e) {
-                    videoHeight = Integer.valueOf(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-                    videoWidth = Integer.valueOf(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                    videoHeight = Integer.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+                    videoWidth = Integer.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
                 } finally {
                     if (bitmap != null) {
                         bitmap.recycle();
                     }
                 }
-                int videoRotation;
                 try {
-                    videoRotation = Integer.valueOf(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
+                    videoRotation = Integer.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
                 } catch (Exception e) {
                     videoRotation = 0;
                 }
-                final int finalHeight = videoHeight;
-                final int finalWidth = videoWidth;
-                final int finalRotation = videoRotation;
-                runOnUiThread(() -> {
-                    height = finalHeight;
-                    width = finalWidth;
-                    rotation = finalRotation;
+                retriever.release();
+            } catch (final Exception e) {
+                // No metadata (an http source the retriever cannot open, or a stream without a
+                // decodable frame). The video itself may still play, so do not bail out to an
+                // external app on this alone — initializePlayer decides if the media is really bad.
+                Log.d(Config.LOGTAG, "could not read video metadata for " + uri + ": " + e.getMessage());
+            }
+            final int finalHeight = videoHeight;
+            final int finalWidth = videoWidth;
+            final int finalRotation = videoRotation;
+            runOnUiThread(() -> {
+                height = finalHeight;
+                width = finalWidth;
+                rotation = finalRotation;
+                if (width > 0 && height > 0) {
                     aspect = new Rational(width, height);
-                    Log.d(Config.LOGTAG, "Video height: " + height + ", width: " + width + ", rotation: " + rotation + ", aspect: " + aspect);
                     if (useAutoRotateScreen()) {
                         rotateScreen(width, height, rotation);
                     }
-                    initializePlayer(uri);
-                });
-            } catch (Exception e) {
-                e.printStackTrace();
-                runOnUiThread(this::open);
-            }
+                }
+                initializePlayer(uri);
+            });
         }).start();
     }
 

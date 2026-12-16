@@ -1184,7 +1184,7 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             reconnectAccounts();
         } else if (name.equals("play_gif_inside")) {
             reconnectAccounts();
-        } else if (name.equals("show_less_avatars") || name.equals(SHOW_HTTP_UPLOAD_DESCRIPTION)) {
+        } else if (name.equals(SHOW_LINKS_INSIDE) || name.equals("show_less_avatars") || name.equals(SHOW_HTTP_UPLOAD_DESCRIPTION)) {
             refreshUiReal();
         } else if (name.equals("show_record_voice_btn")) {
             recreate();

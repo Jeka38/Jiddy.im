@@ -2414,7 +2414,7 @@ public class XmppConnectionService extends Service {
         }
 
         boolean waitForPreview = false;
-        if (getPreferences().getBoolean("send_link_previews", true) && !previewedLinks && !message.needsUploading()) {
+        if (getBooleanPreference("send_link_previews", R.bool.send_link_previews) && !previewedLinks && !message.needsUploading()) {
             final List<URI> links = message.getLinks();
             if (!links.isEmpty()) {
                 waitForPreview = true;

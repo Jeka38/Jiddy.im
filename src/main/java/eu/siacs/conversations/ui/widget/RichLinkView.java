@@ -14,8 +14,10 @@ import androidx.annotation.RequiresApi;
 
 import com.bumptech.glide.Glide;
 
-import java.util.HashMap;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.services.XmppConnectionService;
@@ -89,33 +91,24 @@ public class RichLinkView extends RelativeLayout {
         textViewDesp.setTextColor(color);
         quoteMessage = findViewById(R.id.quote_message);
         quoteMessage.setBackgroundColor(color);
-        imageView.setAdjustViewBounds(true);
-        if (view != null && meta != null && meta.getImageurl() != null && !meta.getImageurl().equals("") && !meta.getImageurl().isEmpty() && imageView != null) {
-            if (!dataSaverDisabled) {
-                Glide.with(this).load(R.drawable.ic_web_grey600_48).into(imageView);
+        // No thumbnail: only the title and the description are shown. A remote favicon/og:image would
+        // be another request per link for little benefit, and it made the card look like a picture
+        // message rather than a link.
+        imageView.setVisibility(GONE);
+        // The card used to leave both text views empty whenever the metadata carried a title, so a
+        // resolved link rendered as a blank frame with only the favicon.
+        if (meta != null) {
+            final String title = isNotEmpty(meta.getTitle()) ? meta.getTitle() : meta.getUrl();
+            textViewTitle.setText(isNotEmpty(title) ? title : main_url);
+            textViewTitle.setVisibility(VISIBLE);
+            if (isNotEmpty(meta.getDescription())) {
+                textViewDesp.setText(meta.getDescription());
+                textViewDesp.setVisibility(VISIBLE);
             } else {
-                imageView.setVisibility(VISIBLE);
-                Glide.with(this)
-                        .load(meta.getImageurl())
-                        .override(80,80)
-                        .centerInside()
-                        .placeholder(R.drawable.ic_web_grey600_48)
-                        .error(R.drawable.ic_web_grey600_48)
-                        .into(imageView);
+                textViewDesp.setVisibility(GONE);
             }
         } else {
-            if (view != null && meta != null && imageView != null) {
-                imageView.setVisibility(VISIBLE);
-                Glide.with(this)
-                    .load(R.drawable.ic_web_grey600_48)
-                    .into(imageView);
-            }
-        }
-        if (meta != null && (meta.getTitle().isEmpty() || meta.getTitle().equals(""))) {
-            textViewTitle.setVisibility(VISIBLE);
-            textViewTitle.setText(meta.getUrl());
-        }
-        if (meta != null && (meta.getDescription().isEmpty() || meta.getDescription().equals(""))) {
+            textViewTitle.setText(main_url);
             textViewDesp.setVisibility(GONE);
         }
 
@@ -177,34 +170,99 @@ public class RichLinkView extends RelativeLayout {
         return meta;
     }
 
-    private static Map<String, MetaData> linkMap = new HashMap<>();
+    private static final int LINK_CACHE_LIMIT = 128;
 
+    /**
+     * Resolved metadata per URL, so many rows pointing at one link share a single fetch. Bounded: the
+     * map lives for the process and a long session can see a lot of links.
+     */
+    private static final Map<String, MetaData> linkMap = new LinkedHashMap<String, MetaData>(LINK_CACHE_LIMIT, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<String, MetaData> eldest) {
+            return size() > LINK_CACHE_LIMIT;
+        }
+    };
+
+    /**
+     * URLs with a fetch in flight, and URLs whose fetch produced nothing usable. Both are needed to
+     * keep the promise of "at most one request per link": a row is bound again on every scroll and
+     * every incoming message, and without these a link that has no OpenGraph data (or that fails)
+     * would be refetched forever.
+     */
+    private static final Set<String> pendingLinks = Collections.newSetFromMap(new LinkedHashMap<String, Boolean>() {
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<String, Boolean> eldest) {
+            return size() > LINK_CACHE_LIMIT;
+        }
+    });
+    private static final Set<String> failedLinks = Collections.newSetFromMap(new LinkedHashMap<String, Boolean>() {
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<String, Boolean> eldest) {
+            return size() > LINK_CACHE_LIMIT;
+        }
+    });
+
+    /**
+     * Whether the metadata carries something to draw a card for. A thumbnail alone is not enough —
+     * the card shows text only — so an og:image without a title or description leaves it empty.
+     */
+    private static boolean isPreviewWorthShowing(final MetaData metaData) {
+        if (metaData == null) {
+            return false;
+        }
+        return isNotEmpty(metaData.getTitle())
+                || isNotEmpty(metaData.getDescription());
+    }
+
+    private static boolean isNotEmpty(final String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    /**
+     * Shows the link card for {@code url}: from the cache when the link is known, otherwise after a
+     * single metadata fetch. A link that is already being fetched, or that produced nothing before,
+     * is reported as an error so the caller can hide the card instead of leaving a blank one.
+     */
     public void setLink(final String url, final String filename, final boolean dataSaverDisabled, final XmppConnectionService mXmppConnectionService, final int color, final RichPreview.ViewListener viewListener) {
-        MetaData data = linkMap.get(url);
-        if (data == null) {
-            main_url = url;
-            RichPreview richPreview = new RichPreview(new RichPreview.ResponseListener() {
-                @Override
-                public void onData(MetaData metaData) {
-                    meta = metaData;
-                    if (!meta.getTitle().isEmpty() || !meta.getTitle().equals("")) {
-                        viewListener.onSuccess(true);
-                        linkMap.put(url, metaData);
-                    }
-                    initView(dataSaverDisabled, color);
-                }
-
-                @Override
-                public void onError(Exception e) {
-                    viewListener.onError(e);
-                }
-            });
-            richPreview.getPreview(url, filename, mXmppConnectionService);
-        } else {
-            main_url = url;
-            meta = data;
+        main_url = url;
+        final MetaData cached = linkMap.get(url);
+        if (cached != null) {
+            meta = cached;
             viewListener.onSuccess(true);
             initView(dataSaverDisabled, color);
+            return;
         }
+        if (failedLinks.contains(url) || !pendingLinks.add(url)) {
+            viewListener.onError(new IllegalStateException("no preview for " + url));
+            return;
+        }
+        final RichPreview richPreview = new RichPreview(new RichPreview.ResponseListener() {
+            @Override
+            public void onData(MetaData metaData) {
+                pendingLinks.remove(url);
+                if (!url.equals(main_url)) {
+                    // The row was recycled to another link while the fetch was in flight.
+                    return;
+                }
+                if (!isPreviewWorthShowing(metaData)) {
+                    // Remember the miss, otherwise every rebind of this row would fetch again.
+                    failedLinks.add(url);
+                    viewListener.onError(new IllegalStateException("no preview for " + url));
+                    return;
+                }
+                linkMap.put(url, metaData);
+                meta = metaData;
+                viewListener.onSuccess(true);
+                initView(dataSaverDisabled, color);
+            }
+
+            @Override
+            public void onError(Exception e) {
+                pendingLinks.remove(url);
+                failedLinks.add(url);
+                viewListener.onError(e);
+            }
+        });
+        richPreview.getPreview(url, filename, mXmppConnectionService);
     }
 }

@@ -747,7 +747,7 @@ public class ContactDetailsActivity extends OmemoActivity implements OnAccountUp
                         .setPositiveButton(getString(R.string.delete), removeFromRoster).create().show();
             });
             List<String> statusMessages = contact.getPresences().getStatusMessages();
-            if (getPreferences().getBoolean("send_link_previews", true)) {
+            if (getBooleanPreference("send_link_previews", R.bool.send_link_previews)) {
                 if (statusMessages.isEmpty()) {
                     binding.statusMessage.setVisibility(View.GONE);
                     binding.statusBox.setVisibility(View.GONE);
