@@ -57,7 +57,7 @@
     <bool name="screen_security">false</bool>
     <bool name="play_gif_inside">true</bool>
     <bool name="prefer_xmpp_avatar">true</bool>
-    <bool name="show_links_inside">false</bool>
+    <bool name="show_links_inside">true</bool>
     <bool name="show_http_upload_description">true</bool>
     <bool name="show_maps_inside">false</bool>
     <string name="mappreview_url">https://staticmap.monocles.eu/map.png</string>
@@ -89,7 +89,7 @@
     <string name="default_channel_discovery">JABBER_NETWORK</string>
     <bool name="use_unicolored_chatbg">false</bool>
     <bool name="alternative_voice_settings">false</bool>
-    <bool name="use_colored_muc_names">false</bool>
+    <bool name="use_colored_muc_names">true</bool>
     <bool name="show_videos_images_only">false</bool>
     <integer name="verylow_video_bitrate">100000</integer>
     <integer name="low_video_bitrate">500000</integer>
