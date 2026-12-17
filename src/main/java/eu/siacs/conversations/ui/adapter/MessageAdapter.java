@@ -2256,6 +2256,13 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         }
 
         viewHolder.image.setOnClickListener(v -> openDownloadable(message));
+        // The play badge must carry its own click again: displayTextMessage (called at the top)
+        // clears the stale one from the recycled row, and for a video file nothing reinstalled it —
+        // only the picture got a click — so tapping the icon did nothing. This runs after that clear,
+        // so the action survives; the long press is wired separately in getView.
+        if (viewHolder.play_button != null) {
+            viewHolder.play_button.setOnClickListener(v -> openDownloadable(message));
+        }
     }
     /**
      * Sizes the preview picture and its container together. The container has to be sized as well:
