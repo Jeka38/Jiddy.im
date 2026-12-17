@@ -1195,7 +1195,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         if (activity.xmppConnectionService != null && activity.xmppConnectionService.getBooleanPreference("enable_smiles", R.bool.enable_smiles)) {
             spannable = UIHelper.replaceEmojisWithSmiles(activity, spannable, activity.xmppConnectionService.emojiSearch());
         }
-        // A code block draws a header with a copy glyph; the tap handler needs a Context, which the
+        // A code block draws a footer "Copy code" button; its tap handler needs a Context, which the
         // entity layer does not have (see CodeBlockSpan.attach).
         CodeBlockSpan.attach(spannable, activity);
         QuoteSpan.attach(spannable, activity);
@@ -1209,7 +1209,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.transfer.setVisibility(View.GONE);
         viewHolder.audioPlayer.setVisibility(View.GONE);
         viewHolder.codeBody.setVisibility(View.GONE);
-        viewHolder.codeScroll.setVisibility(View.GONE);
         viewHolder.messageBody.setVisibility(View.GONE);
         viewHolder.images.setVisibility(View.GONE);
         // Hiding the container is not enough: the ImageView still holds the bitmap (and the Glide
@@ -1379,9 +1378,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             }
 
             MyLinkify.addLinks(body, message.getConversation().getAccount(), message.getConversation().getJid());
-            // A code block goes into a vertically scrolling sibling view: a ScrollView measures its
-            // child without a width limit, so wrapping ordinary text through it would clip bubbles.
-            // A plain message keeps the wrapping TextView.
+            // A code message is rendered in a sibling TextView: it needs its own typeface and
+            // movement method, and the wrapping TextView above is kept for ordinary text.
             final boolean hasCodeBlock = body.getSpans(0, body.length(), CodeBlockSpan.class).length > 0;
             final TextView bodyView;
             if (hasCodeBlock) {
@@ -1394,9 +1392,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 viewHolder.codeBody.setHighlightColor(StyledAttributes.getColor(activity, R.attr.colorAccent));
                 viewHolder.codeBody.setAutoLinkMask(0);
                 viewHolder.codeBody.setMovementMethod(BetterLinkMovementMethod.getInstance());
-                viewHolder.codeScroll.setMaxHeight(maxCodeScrollHeight());
-                viewHolder.codeScroll.setVisibility(View.VISIBLE);
-                viewHolder.codeScroll.scrollTo(0, 0);
                 viewHolder.codeBody.setVisibility(View.VISIBLE);
                 bodyView = viewHolder.codeBody;
             } else {
@@ -1405,6 +1400,17 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 bodyView.setMovementMethod(textBodyMovementMethod());
             }
             bodyView.setText(body);
+            if (hasCodeBlock) {
+                // Installed after setText: the listener needs the Spanned the view actually holds
+                // (getText() is a String until then, and setting it earlier threw a
+                // ClassCastException). The button is the only tap target that copies; a tap elsewhere
+                // on the card does nothing and a long press opens the menu as on any other message.
+                final CharSequence drawn = viewHolder.codeBody.getText();
+                if (drawn instanceof android.text.Spanned) {
+                    viewHolder.codeBody.setOnTouchListener(
+                            new CodeBlockSpan.CopyButtonTouchListener((android.text.Spanned) drawn));
+                }
+            }
         } else {
             Log.d("ChatDebug", "Message is empty");
             viewHolder.messageBody.setText("");
@@ -1439,8 +1445,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         return null;
     }
 
-    /** A code block taller than this scrolls inside the card instead of stretching the row. */
-    private static final float CODE_SCROLL_MAX_DP = 280f;
 
     /**
      * Detaches whatever bitmap a recycled row's preview still shows, so a message that draws no
@@ -1505,8 +1509,9 @@ public class MessageAdapter extends ArrayAdapter<Message> {
      * viewer instead of an external app (a bare {@link android.text.style.URLSpan} starts an {@code
      * ACTION_VIEW} that never consults the viewer preference). Anything else returns {@code false},
      * which lets the library run the span's own click — that keeps {@code mailto:}, {@code tel:} and
-     * {@code xmpp:} working. The code block keeps the plain singleton: its {@code CopyClickSpan} is a
-     * {@code ClickableSpan} whose "text" is the code, so intercepting it would replace tap-to-copy.
+     * {@code xmpp:} working. The code card is a separate view with the plain singleton; its only tap
+     * target is the full-width "Copy code" button at the bottom of the card (see
+     * {@link CodeBlockSpan.CopyButtonTouchListener}).
      */
     private BetterLinkMovementMethod textBodyMovementMethod() {
         if (mTextBodyMovementMethod == null) {
@@ -1531,19 +1536,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     }
 
     private BetterLinkMovementMethod mTextBodyMovementMethod;
-
-    private int maxCodeScrollHeight() {
-        return Math.round(CODE_SCROLL_MAX_DP * metrics.density);
-    }
-
-    private int codeTouchSlop() {
-        if (codeTouchSlop < 0) {
-            codeTouchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
-        }
-        return codeTouchSlop;
-    }
-
-    private int codeTouchSlop = -1;
 
     /**
      * Extensions that the chat shows as an inline image preview. The lists live in {@link
@@ -2468,7 +2460,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                         viewHolder.messageBody = view.findViewById(R.id.message_body);
                     }
                     viewHolder.codeBody = view.findViewById(R.id.message_body_code);
-                    viewHolder.codeScroll = view.findViewById(R.id.message_body_code_scroll);
                     viewHolder.fileDescription = view.findViewById(R.id.message_description);
                     viewHolder.user = view.findViewById(R.id.message_user);
                     viewHolder.time = view.findViewById(R.id.message_time);
@@ -2507,7 +2498,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                         viewHolder.messageBody = view.findViewById(R.id.message_body);
                     }
                     viewHolder.codeBody = view.findViewById(R.id.message_body_code);
-                    viewHolder.codeScroll = view.findViewById(R.id.message_body_code_scroll);
                     viewHolder.fileDescription = view.findViewById(R.id.message_description);
                     viewHolder.user = view.findViewById(R.id.message_user);
                     viewHolder.time = view.findViewById(R.id.message_time);
@@ -2811,63 +2801,15 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             });
         }
 
-        // A code message is rendered in the scrollable sibling of messageBody. The copy span covers
-        // the whole card, so a code TextView is clickable by itself: a tap copies the code (the span
-        // handles it) and a long press must open the context menu. A plain long-click listener will
-        // not fire while the touch sits on that clickable span, so the press is detected here with
-        // the platform timeout, cancelled as soon as the finger moves (that is a scroll or a swipe).
+        // A code message is rendered in the sibling TextView. Copying is deliberate: only the copy
+        // button in the card footer (installed by CodeBlockSpan.attach) and the context menu copy the
+        // code, so a stray tap on the card does nothing and a long press opens the menu as everywhere
+        // else. The old version put a ClickableSpan over the whole card (a tap copied the code) plus a
+        // hand-rolled long-press detector to work around that span; both are gone.
         if (viewHolder.codeBody != null) {
             final TextView code = viewHolder.codeBody;
-            if (viewHolder.codeLongPressRunnable != null) {
-                handler.removeCallbacks(viewHolder.codeLongPressRunnable);
-                viewHolder.codeLongPressRunnable = null;
-            }
-            final float[] down = new float[2];
-            final boolean[] suppressed = new boolean[1];
-            code.setOnTouchListener((v, event) -> {
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN: {
-                        suppressed[0] = false;
-                        down[0] = event.getX();
-                        down[1] = event.getY();
-                        final Runnable longPress = () -> {
-                            viewHolder.codeLongPressRunnable = null;
-                            suppressed[0] = true;
-                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                            messageContextLongClickListener.onLongClick(v);
-                        };
-                        viewHolder.codeLongPressRunnable = longPress;
-                        handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
-                        break;
-                    }
-                    case MotionEvent.ACTION_MOVE: {
-                        if (viewHolder.codeLongPressRunnable != null
-                                && (Math.abs(event.getX() - down[0]) > codeTouchSlop()
-                                || Math.abs(event.getY() - down[1]) > codeTouchSlop())) {
-                            // A scroll or a swipe, not a press.
-                            handler.removeCallbacks(viewHolder.codeLongPressRunnable);
-                            viewHolder.codeLongPressRunnable = null;
-                        }
-                        break;
-                    }
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL: {
-                        if (viewHolder.codeLongPressRunnable != null) {
-                            handler.removeCallbacks(viewHolder.codeLongPressRunnable);
-                            viewHolder.codeLongPressRunnable = null;
-                        }
-                        // After the menu opened, the pending tap must not also copy the code.
-                        if (suppressed[0]) {
-                            suppressed[0] = false;
-                            return true;
-                        }
-                        break;
-                    }
-                    default:
-                        break;
-                }
-                return false;
-            });
+            code.setOnClickListener(messageContextClickListener);
+            code.setOnLongClickListener(messageContextLongClickListener);
         }
 
         // Previews (photo/video, audio, link card) either swallow the long press themselves or
@@ -3245,9 +3187,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         protected TextView messageBody;
         /** The scrollable text view used for a message with a code block. */
         protected TextView codeBody;
-        protected de.monocles.mod.NestedCodeScrollView codeScroll;
-        /** Pending long press on the code card; removed when the row is rebound or the finger moves. */
-        protected Runnable codeLongPressRunnable;
         protected TextView fileDescription;
         protected TextView user;
         protected TextView username;

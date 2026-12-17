@@ -1498,7 +1498,24 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         // that carries its own fence is left to the normal path below (the fence spans everything).
         final String plainBody = body.toString();
         if (!plainBody.contains("```")) {
+            // Prose and code can share a line ("вап private void f() {"). The card is drawn by a
+            // LineBackgroundSpan, which paints its whole line, so the prose would sit on the card no
+            // matter how narrow the span is. Move the code onto its own line: a real newline renders
+            // as a break and never as a character, which is exactly the requested separation.
+            final List<int[]> inserted = new ArrayList<>();
             for (final CodeLanguage.Range range : CodeLanguage.codeRanges(plainBody)) {
+                final int lineBegin = plainBody.lastIndexOf('\n', range.start - 1) + 1;
+                if (range.start > lineBegin
+                        && !plainBody.substring(lineBegin, range.start).trim().isEmpty()) {
+                    inserted.add(new int[]{range.start});
+                }
+            }
+            // Insert from the end so the earlier offsets stay valid.
+            for (int i = inserted.size() - 1; i >= 0; i--) {
+                body.insert(inserted.get(i)[0], "\n");
+            }
+            // The body changed, so the ranges have to be recomputed against it.
+            for (final CodeLanguage.Range range : CodeLanguage.codeRanges(body.toString())) {
                 if (range.start >= 0 && range.end <= body.length() && range.end > range.start) {
                     final String code = body.subSequence(range.start, range.end).toString();
                     body.setSpan(

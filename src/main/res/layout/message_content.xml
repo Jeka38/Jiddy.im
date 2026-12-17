@@ -54,26 +54,18 @@
         android:textAppearance="@style/TextAppearance.Conversations.Body1"
         android:visibility="gone" />
 
-    <!-- Used only for a message that carries a code block: a long listing scrolls vertically
-         inside the card (capped height) instead of stretching the message row. A plain message
-         keeps the wrapping TextViews above. -->
-    <de.monocles.mod.NestedCodeScrollView
-        android:id="@+id/message_body_code_scroll"
+    <!-- Used only for a message that carries a code block. A separate TextView keeps the wrapping
+         behaviour of the surrounding merge; the code is no longer placed in a nested scroller, so a
+         long listing makes the row grow instead of scrolling inside the card. -->
+    <TextView
+        android:id="@+id/message_body_code"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:scrollbars="vertical"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/message_body_code"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:autoLink="none"
-            android:longClickable="false"
-            android:textIsSelectable="false"
-            android:textAppearance="@style/TextAppearance.Conversations.Body1"
-            android:visibility="gone" />
-    </de.monocles.mod.NestedCodeScrollView>
+        android:autoLink="none"
+        android:longClickable="false"
+        android:textIsSelectable="false"
+        android:textAppearance="@style/TextAppearance.Conversations.Body1"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/message_description"

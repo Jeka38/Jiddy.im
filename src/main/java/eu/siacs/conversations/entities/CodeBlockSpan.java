@@ -15,12 +15,14 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
-import android.text.style.ClickableSpan;
 import android.text.style.LeadingMarginSpan;
 import android.text.style.LineBackgroundSpan;
 import android.text.style.LineHeightSpan;
 import android.text.style.TypefaceSpan;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -38,18 +40,22 @@ import me.drakeet.support.toast.ToastCompat;
  *
  * <pre>
  * +------------------------------+
- * | code c++                  [] |   header band: small muted label + copy glyph
+ * | code c++                     |   header band: small muted label
  * |------------------------------|   hairline divider
  * | #include &lt;iostream&gt;          |   monospaced body on a darker panel
  * | int main() { ... }           |
+ * |------------------------------|   hairline divider
+ * |        Copy code             |   footer band: full-width button
  * +------------------------------+
  * </pre>
  *
  * <p>Geometry is derived from the paint's text size, so the card scales with the message font. The
- * header row is reserved through {@link LineHeightSpan} on the first line and the bottom padding
- * through it on the last one; {@link LeadingMarginSpan} indents the code from the card's left edge.
- * Tapping the card copies the code ({@link #attach} installs the click span — the span itself is
- * created while the body is rendered, long before there is a {@code Context}).
+ * header row is reserved through {@link LineHeightSpan} on the first line and the footer through it
+ * on the last one; {@link LeadingMarginSpan} indents the code from the card's left edge. Only the
+ * footer button copies the code ({@link #attach} records the code and the {@code Context}; the
+ * adapter installs {@link CopyButtonTouchListener}, because the span is created while the body is
+ * rendered, long before there is a {@code Context}). A tap anywhere else on the card does nothing,
+ * and the context menu offers the same action as "Copy code".
  *
  * <p>When the stanza carries no language, {@link #attach} guesses one from the code itself (see
  * {@link CodeLanguage}) purely for the header label; a wrong guess has no other effect.
@@ -68,9 +74,22 @@ public class CodeBlockSpan extends TypefaceSpan
     @Nullable
     private final String language;
     private final Path path = new Path();
-    private final Path iconBack = new Path();
-    private final Path iconFront = new Path();
     private final RectF rect = new RectF();
+    /**
+     * Hit rectangle of the footer "Copy code" button, in the layout's coordinates, filled while
+     * drawing it. Empty when the footer was not drawn.
+     */
+    private final RectF copyRect = new RectF();
+    private volatile boolean copyButtonShown;
+    /**
+     * Widest {@code [left, right]} seen for this block while drawing. {@code drawBackground} runs once
+     * per line and the last line is usually the short {@code "}"}, so using its bounds for the footer
+     * made the button narrower than the card. The card's own width is the widest line.
+     */
+    private float cardLeft = Float.MAX_VALUE;
+    private float cardRight = -Float.MAX_VALUE;
+    /** True while the footer button is pressed, so it can be drawn dimmed. */
+    private volatile boolean copyButtonPressed;
 
     @Nullable
     private WeakReference<Context> context;
@@ -111,10 +130,6 @@ public class CodeBlockSpan extends TypefaceSpan
             if (span.language == null && span.detectedLanguage == null) {
                 span.detectedLanguage = CodeLanguage.detect(span.code);
             }
-            if (body.getSpans(start, end, CopyClickSpan.class).length == 0) {
-                body.setSpan(
-                        new CopyClickSpan(span), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
         }
     }
 
@@ -132,8 +147,9 @@ public class CodeBlockSpan extends TypefaceSpan
         return labelSize(textSize) * 1.75f + dp(4);
     }
 
-    private static float bottomPadding(final float textSize) {
-        return textSize * 0.42f;
+    /** Height of the full-width "Copy code" button at the bottom of the card. */
+    private static float footerHeight(final float textSize) {
+        return labelSize(textSize) * 1.9f + dp(6);
     }
 
     private static float sidePadding(final float textSize) {
@@ -217,8 +233,9 @@ public class CodeBlockSpan extends TypefaceSpan
             fm.top = Math.min(fm.top, fm.ascent);
         }
         if (isLastLine(start, end, spanStart, spanEnd)) {
-            // Reserve the padding below the last code line so the card is not flush with the text.
-            fm.descent += Math.round(bottomPadding(textSize));
+            // Reserve the footer band below the last code line: the card ends with the full-width
+            // "Copy code" button, so the text must not run under it.
+            fm.descent += Math.round(footerHeight(textSize));
             fm.bottom = Math.max(fm.bottom, fm.descent);
         }
     }
@@ -249,7 +266,15 @@ public class CodeBlockSpan extends TypefaceSpan
         }
         final boolean first = isFirstLine(start, end, spanStart);
         final boolean last = isLastLine(start, end, spanStart, spanEnd);
-
+        // The card spans the widest of its lines; the footer is drawn on the last line, which is often
+        // the short "}", so the width has to be accumulated across the whole block. Reset on the first
+        // line, otherwise a redraw at another width (a rotation) would keep the previous bounds.
+        if (first) {
+            cardLeft = Float.MAX_VALUE;
+            cardRight = -Float.MAX_VALUE;
+        }
+        cardLeft = Math.min(cardLeft, left);
+        cardRight = Math.max(cardRight, right);
         // Preserve everything borrowed from the layout's paint: the layout keeps using it after the
         // background pass (the label is drawn at a different size and typeface).
         final int textColor = paint.getColor();
@@ -268,6 +293,9 @@ public class CodeBlockSpan extends TypefaceSpan
         drawPanel(canvas, paint, left, panelTop, right, panelBottom, first, last, BODY_ALPHA, radius);
         if (first) {
             drawHeader(canvas, paint, left, right, top, radius, textColor);
+        }
+        if (last) {
+            drawFooter(canvas, paint, bottom, radius, textColor);
         }
 
         paint.setColor(textColor);
@@ -309,7 +337,7 @@ public class CodeBlockSpan extends TypefaceSpan
         canvas.drawPath(path, paint);
     }
 
-    /** The header band: a lighter scrim, a hairline divider, the muted title and the copy glyph. */
+    /** The header band: a lighter scrim, a hairline divider and the muted title. */
     private void drawHeader(
             final Canvas canvas,
             final Paint paint,
@@ -338,55 +366,70 @@ public class CodeBlockSpan extends TypefaceSpan
                 DIVIDER_ALPHA,
                 radius);
 
-        final float iconSize = labelSize * 1.15f;
-        final float iconLeft = right - padding - iconSize;
-        // Show the copy glyph only when it does not eat the whole title.
-        final boolean showIcon = iconLeft - padding > left + padding + labelSize * 3;
-        final float available = (showIcon ? iconLeft - padding : right - padding) - (left + padding);
-
         paint.setTextSize(labelSize);
         paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(textColor);
         paint.setAlpha(LABEL_ALPHA);
+        final float available = (right - padding) - (left + padding);
         final CharSequence label = TextUtils.ellipsize(
                 title(), new TextPaint(paint), Math.max(0f, available), TextUtils.TruncateAt.END);
         final float baseline = top + headerHeight / 2f + labelSize * 0.36f;
         canvas.drawText(label.toString(), left + padding, baseline, paint);
-
-        if (showIcon) {
-            drawCopyIcon(canvas, paint, iconLeft, top + (headerHeight - iconSize) / 2f, iconSize);
-        }
         paint.setColor(textColor);
     }
 
-    /** The classic "two overlapping sheets" copy glyph, stroked in the muted label colour. */
-    private void drawCopyIcon(
+    /**
+     * The footer band: the full-width "Copy code" button. Its hit rectangle is recorded so the whole
+     * band acts as one button; {@link #copyRect} carries it to the touch listener. The band is drawn
+     * inset a little on both sides so it reads as a button inside the card rather than a bare strip,
+     * and it dims while pressed for feedback.
+     */
+    private void drawFooter(
             final Canvas canvas,
             final Paint paint,
-            final float x,
-            final float y,
-            final float size) {
-        final float stroke = Math.max(1f, size * 0.09f);
-        final float corner = size * 0.16f;
-        final float offset = size * 0.26f;
-        rect.set(x, y + offset, x + size - offset, y + size);
-        iconBack.reset();
-        iconBack.addRoundRect(rect, corner, corner, Path.Direction.CW);
-        rect.set(x + offset, y, x + size, y + size - offset);
-        iconFront.reset();
-        iconFront.addRoundRect(rect, corner, corner, Path.Direction.CW);
-        // Cut the front sheet out of the back one so the glyph reads as two sheets, then outline both.
-        iconBack.op(iconFront, Path.Op.DIFFERENCE);
+            final float bottom,
+            final float radius,
+            final int textColor) {
+        final float textSize = paint.getTextSize();
+        final float footerHeight = footerHeight(textSize);
+        final float labelSize = labelSize(textSize);
+        final float inset = sidePadding(textSize) * 0.5f;
+        // Use the widest line of the block, not this (last, usually short) line.
+        final float left = cardLeft + inset;
+        final float right = cardRight - inset;
+        if (right <= left) {
+            return;
+        }
+        final float footerTop = bottom - footerHeight;
+        final int alpha = copyButtonPressed ? HEADER_ALPHA * 3 : HEADER_ALPHA;
+        drawPanel(canvas, paint, left, footerTop, right, bottom, false, true, alpha, radius);
+        // The hairline that separates the code from the button.
+        final float divider = Math.max(1f, dp(1) * 0.5f);
+        drawPanel(canvas, paint, left, footerTop, right, footerTop + divider, false, false, DIVIDER_ALPHA, radius);
 
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(stroke);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setAlpha(LABEL_ALPHA);
-        canvas.drawPath(iconBack, paint);
-        canvas.drawPath(iconFront, paint);
+        paint.setTextSize(labelSize);
+        paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         paint.setStyle(Paint.Style.FILL);
+        paint.setColor(textColor);
+        paint.setAlpha(copyButtonPressed ? 255 : LABEL_ALPHA);
+        final CharSequence label = TextUtils.ellipsize(
+                footerLabel(), new TextPaint(paint), Math.max(0f, right - left), TextUtils.TruncateAt.END);
+        final float textWidth = paint.measureText(label.toString());
+        final float baseline = footerTop + footerHeight / 2f + labelSize * 0.36f;
+        canvas.drawText(label.toString(), (left + right) / 2f - textWidth / 2f, baseline, paint);
+
+        copyRect.set(left, footerTop, right, bottom);
+        copyButtonShown = true;
+        paint.setColor(textColor);
     }
+
+    @NonNull
+    private String footerLabel() {
+        final Context context = this.context == null ? null : this.context.get();
+        return context == null ? "Copy code" : context.getString(R.string.copy_code);
+    }
+
 
     // ── line/span ranges ──
 
@@ -407,7 +450,17 @@ public class CodeBlockSpan extends TypefaceSpan
 
     // ── tap to copy ──
 
-    private void copy() {
+    /**
+     * Whether {@code (x, y)} lands on the footer "Copy code" button of this block. The coordinates
+     * are the layout's own, the same the button is drawn in, so the caller can pass a raw touch
+     * position.
+     */
+    public boolean hitsCopyButton(final float x, final float y) {
+        return copyButtonShown && copyRect.contains(x, y);
+    }
+
+    /** Copies this block's code; used by the copy button and by the message context menu. */
+    public void copy() {
         final Context context = this.context == null ? null : this.context.get();
         if (context == null || code == null || code.isEmpty()) {
             return;
@@ -422,25 +475,113 @@ public class CodeBlockSpan extends TypefaceSpan
                 .show();
     }
 
-    /** Copies the block its span belongs to; draws nothing, so the code keeps its appearance. */
-    private static final class CopyClickSpan extends ClickableSpan {
+    /**
+     * Copies the block whose copy button was tapped. A real {@code View} rather than a
+     * {@code ClickableSpan}: the span version covered the whole card (so any tap copied the code),
+     * which is exactly what the button-only rule replaces. The rectangle is tracked by the span as it
+     * draws, and the listener is installed by the adapter on the code {@code TextView}.
+     *
+     * <p>The gesture is taken over on {@code ACTION_DOWN}, not on the release: consuming only the
+     * {@code ACTION_UP} meant the {@code TextView} never got it either, so it stayed in its pressed
+     * state and the long-press check armed by the {@code ACTION_DOWN} fired afterwards — the code was
+     * copied <em>and</em> the context menu opened. Owning the whole gesture from the start means the
+     * view never becomes pressed, so neither the click nor the long press can follow.
+     */
+    public static final class CopyButtonTouchListener implements View.OnTouchListener {
 
-        private final WeakReference<CodeBlockSpan> block;
+        @NonNull
+        private final Spanned body;
 
-        CopyClickSpan(final CodeBlockSpan block) {
-            this.block = new WeakReference<>(block);
+        /** The block whose copy button is being pressed, or {@code null} when the touch is elsewhere. */
+        @Nullable
+        private CodeBlockSpan pressed;
+        private float downX;
+        private float downY;
+        private int touchSlop = -1;
+
+        public CopyButtonTouchListener(@NonNull final Spanned body) {
+            this.body = body;
         }
 
-        @Override
-        public void updateDrawState(@NonNull final TextPaint ds) {
-            // Deliberately nothing: a code block must not turn into a coloured, underlined link.
+        private int touchSlop(final View v) {
+            if (touchSlop < 0) {
+                touchSlop = ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
+            }
+            return touchSlop;
         }
 
-        @Override
-        public void onClick(@NonNull final View widget) {
-            final CodeBlockSpan span = block.get();
+        private float xOf(final TextView view, final MotionEvent event) {
+            // drawBackground receives layout coordinates, while the touch is in view coordinates; the
+            // layout is drawn translated by the view's total padding, so undo that here.
+            return event.getX() - view.getTotalPaddingLeft();
+        }
+
+        private float yOf(final TextView view, final MotionEvent event) {
+            return event.getY() - view.getTotalPaddingTop() + view.getScrollY();
+        }
+
+        @Nullable
+        private CodeBlockSpan buttonAt(final TextView view, final MotionEvent event) {
+            final float x = xOf(view, event);
+            final float y = yOf(view, event);
+            for (final CodeBlockSpan span : body.getSpans(0, body.length(), CodeBlockSpan.class)) {
+                if (span.hitsCopyButton(x, y)) {
+                    return span;
+                }
+            }
+            return null;
+        }
+
+        /** Sets the pressed state and repaints the card so the feedback is visible. */
+        private void setPressed(final TextView view, @Nullable final CodeBlockSpan span) {
+            if (pressed != null && pressed != span) {
+                pressed.copyButtonPressed = false;
+            }
+            pressed = span;
             if (span != null) {
-                span.copy();
+                span.copyButtonPressed = true;
+            }
+            view.invalidate();
+        }
+
+        @Override
+        public boolean onTouch(final View v, final MotionEvent event) {
+            // The listener is only ever installed on a TextView (see MessageAdapter), hence the cast.
+            final TextView view = (TextView) v;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    setPressed(view, buttonAt(view, event));
+                    return pressed != null;
+                case MotionEvent.ACTION_MOVE:
+                    if (pressed != null) {
+                        // A drag past the slop is a scroll or the swipe-to-quote, not a tap on the
+                        // button: release the gesture so the surrounding row can take it.
+                        if (Math.abs(event.getX() - downX) > touchSlop(view)
+                                || Math.abs(event.getY() - downY) > touchSlop(view)
+                                || pressed != buttonAt(view, event)) {
+                            setPressed(view, null);
+                        }
+                    }
+                    return pressed != null;
+                case MotionEvent.ACTION_UP: {
+                    final CodeBlockSpan span = pressed;
+                    setPressed(view, null);
+                    if (span != null) {
+                        span.copy();
+                        // Consumed, so neither the click nor the long press on the row runs.
+                        return true;
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_CANCEL: {
+                    final boolean claimed = pressed != null;
+                    pressed = null;
+                    return claimed;
+                }
+                default:
+                    return pressed != null;
             }
         }
     }

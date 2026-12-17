@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -49,8 +50,14 @@ public final class CodeLanguage {
         if (body == null) {
             return ranges;
         }
-        final String text = body.trim();
-        if (text.length() < MIN_RUN_LENGTH || text.length() > MAX_LENGTH) {
+        // Never offset the scanning by trim(): the returned ranges are applied to the body the caller
+        // passed in (Message.renderStyling sets spans on it), so leading whitespace or a leading
+        // newline has to stay part of the coordinates. The old code scanned body.trim() and returned
+        // its offsets, which shifted the card by the number of trimmed characters and dragged the
+        // first characters of the code out of it (or into the prose) — the "extra characters appear
+        // in the text" report.
+        final String text = body;
+        if (text.trim().length() < MIN_RUN_LENGTH || text.length() > MAX_LENGTH) {
             return ranges;
         }
         final String[] lines = text.split("\n", -1);
@@ -110,15 +117,85 @@ public final class CodeLanguage {
             return null;
         }
         final String trimmed = line.trim();
-        if (trimmed.isEmpty() || !isAsciiCodeStart(trimmed.charAt(0))) {
+        if (trimmed.isEmpty()) {
             return null;
         }
-        if (!looksLikeCodeLine(trimmed)) {
+        // The indentation has to be measured on the raw line: trim() removes it, so the "indent plus
+        // an operator" hint could never fire on a continuation line. Without it a line like
+        // "    xmppConnectionService.getAccounts()," had only one weak hint and was rejected, which
+        // split one listing into two cards with the code broken by a prose gap.
+        final boolean indented = line.startsWith("    ") || line.startsWith("\t");
+        int from = 0;
+        if (!isAsciiCodeStart(trimmed.charAt(0))) {
+            // A line that opens with prose and only then gives the code — "вап private void f() {",
+            // which is how a pasted listing frequently arrives. Rejecting the whole line left the
+            // method signature outside the card and made the listing look broken; instead start the
+            // card where the code does. The remainder must be plain ASCII, so ordinary text that
+            // merely contains a keyword ("Что если if этого") is still not code.
+            from = codeStartInLine(trimmed);
+            if (from <= 0 || !isAsciiOnly(trimmed.substring(from))) {
+                return null;
+            }
+        }
+        final String codePart = trimmed.substring(from);
+        if (codePart.isEmpty() || !isAsciiCodeStart(codePart.charAt(0))) {
             return null;
         }
-        final int start = line.indexOf(trimmed);
-        return new int[]{start, start + trimmed.length()};
+        if (!looksLikeCodeLine(codePart, indented)) {
+            return null;
+        }
+        if (from == 0) {
+            // A terminator at the end ("Qwerty final ListPreference listPreference;") qualifies the
+            // whole line, which would drag the prose word in front of the code into the card. Cut a
+            // leading run that holds no code punctuation: "Qwerty final …" becomes "final …", while a
+            // line that really starts with code keeps index 0.
+            from = codeStartInLine(trimmed);
+        }
+        final int start = line.indexOf(trimmed) + from;
+        return new int[]{start, line.indexOf(trimmed) + trimmed.length()};
     }
+
+    /** Whether the text holds no letters outside ASCII, i.e. it can be code rather than prose. */
+    private static boolean isAsciiOnly(final String text) {
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c >= 127 && Character.isLetter(c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The column inside {@code trimmed} where the code actually starts, {@code 0} when it starts at
+     * the beginning. Only a leading prefix made of plain words is skipped; anything with code
+     * punctuation in it means the line was already code from its first character.
+     */
+    private static int codeStartInLine(final String trimmed) {
+        final Matcher keyword = CODE_KEYWORD.matcher(trimmed);
+        while (keyword.find()) {
+            final int at = keyword.start();
+            if (at == 0) {
+                return 0;
+            }
+            final String prefix = trimmed.substring(0, at);
+            if (prefix.indexOf('=') < 0 && prefix.indexOf('(') < 0 && prefix.indexOf(')') < 0
+                    && prefix.indexOf(';') < 0 && prefix.indexOf('{') < 0 && prefix.indexOf('}') < 0
+                    && prefix.indexOf('.') < 0 && prefix.indexOf('[') < 0 && prefix.indexOf('<') < 0
+                    && prefix.indexOf('"') < 0) {
+                return at;
+            }
+            return 0;
+        }
+        return 0;
+    }
+
+    /** A keyword or modifier a statement effectively begins with. */    private static final Pattern CODE_KEYWORD = Pattern.compile(
+            "\\b(public|private|protected|static|final|abstract|synchronized|void|int|long|float"
+                    + "|double|char|short|byte|bool|boolean|String|var|let|const|def|func|function"
+                    + "|class|struct|impl|interface|enum|typedef|if|elif|else|for|while|do|switch"
+                    + "|case|try|catch|finally|return|import|from|package|module|use|new|this"
+                    + "|super|null|None|True|False|#include|#define)\\b");
 
     /** A character that can begin a code line. */
     private static boolean isAsciiCodeStart(final char c) {
@@ -131,7 +208,7 @@ public final class CodeLanguage {
      * shell command, a statement end, a brace line, an assignment, a call, a definition, or two
      * weaker hints at once.
      */
-    private static boolean looksLikeCodeLine(final String trimmed) {
+    private static boolean looksLikeCodeLine(final String trimmed, final boolean indented) {
         if (trimmed.isEmpty()) {
             return false;
         }
@@ -153,8 +230,16 @@ public final class CodeLanguage {
         if (Pattern.compile("^[A-Za-z_][\\w.\\[\\]]*\\s*=[^=]").matcher(trimmed).find()) {
             return true;
         }
-        // A call: name(...) with no space before the bracket, optionally terminated.
-        if (Pattern.compile("^[A-Za-z_][\\w.\\[\\]]*\\s*\\(.*\\)\\s*;?\\s*$").matcher(trimmed).find()) {
+        // A call: name(...) with no space before the bracket, optionally terminated. The closing
+        // bracket may be missing because the call continues on the next line
+        // (`importOwnGifs.setOnPreferenceClickListener(` with its `)` several lines down) — such a
+        // line is still code, and rejecting it split one listing into two cards with the first lines
+        // left behind as prose. No space is allowed before the bracket, so prose like "Hello (world"
+        // is not mistaken for a call.
+        if (Pattern.compile("^[A-Za-z_][\\w.\\[\\]]*\\([^)]*;?\\s*$").matcher(trimmed).find()) {
+            return true;
+        }
+        if (Pattern.compile("^[A-Za-z_][\\w.\\[\\]]*\\(.*\\)\\s*;?\\s*$").matcher(trimmed).find()) {
             return true;
         }
         // A function/class definition.
@@ -178,10 +263,10 @@ public final class CodeLanguage {
                 + "\\b").matcher(lower).find()) {
             return true;
         }
-        // A line that ends with a terminator still counts as a code line even with a prose prefix:
-        // the range is narrowed to the code part by codeSpan().
+        // Two weaker hints together. The indent comes from the raw line (see codeSpan); the terminator
+        // note above applies only to the strong test, the range is still narrowed by codeSpan().
         int weak = 0;
-        if (trimmed.startsWith("    ") || trimmed.startsWith("\t")) {
+        if (indented) {
             weak++;
         }
         if (containsAny(trimmed, "=>", "->", "::", "!=", "&&", "||", "+=", "-=", "==", "//", "/*")) {

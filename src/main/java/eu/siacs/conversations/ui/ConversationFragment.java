@@ -177,6 +177,7 @@ import eu.siacs.conversations.databinding.DialogAddToNotesBinding;
 import eu.siacs.conversations.databinding.FragmentConversationBinding;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Blockable;
+import eu.siacs.conversations.entities.CodeBlockSpan;
 import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Conversational;
@@ -2484,6 +2485,7 @@ public class ConversationFragment extends XmppFragment
             final MenuItem reportAndBlock = menu.findItem(R.id.action_report_and_block);
             MenuItem openWith = menu.findItem(R.id.open_with);
             MenuItem copyMessage = menu.findItem(R.id.copy_message);
+            MenuItem copyCode = menu.findItem(R.id.copy_code);
             MenuItem addToNotes = menu.findItem(R.id.action_add_to_notes);
             MenuItem quoteMessage = menu.findItem(R.id.quote_message);
             MenuItem retryDecryption = menu.findItem(R.id.retry_decryption);
@@ -2535,6 +2537,9 @@ public class ConversationFragment extends XmppFragment
                 selectText.setVisible(true);
                 addToNotes.setVisible(true);
                 quoteMessage.setVisible(!showError && MessageUtils.prepareQuote(m).length() > 0);
+                if (copyCode != null) {
+                    copyCode.setVisible(!plainCodeOf(m).isEmpty());
+                }
             }
             quoteMessage.setVisible(!encrypted && !retracted && !showError);
             if (m.getEncryption() == Message.ENCRYPTION_DECRYPTION_FAILED && !fileDeleted) {
@@ -2673,6 +2678,9 @@ public class ConversationFragment extends XmppFragment
             return true;
         } else if (itemId == R.id.copy_message) {
             ShareUtil.copyToClipboard(activity, selectedMessage);
+            return true;
+        } else if (itemId == R.id.copy_code) {
+            copyCode(selectedMessage);
             return true;
         } else if (itemId == R.id.action_add_to_notes) {
             showAddToNotesDialog(selectedMessage);
@@ -4693,6 +4701,40 @@ public class ConversationFragment extends XmppFragment
             int size = messageList.size();
             this.binding.messagesView.setSelection(size - 1);
         });
+    }
+
+    /**
+     * The code of a message, one block per line, or an empty string when it carries none. Used both
+     * for the visibility of the "Copy code" menu item and for the copy itself, so the two can never
+     * disagree.
+     */
+    private static String plainCodeOf(@NonNull final Message message) {
+        final SpannableStringBuilder body = message.getSpannableBody(null, null);
+        final CodeBlockSpan[] blocks = body.getSpans(0, body.length(), CodeBlockSpan.class);
+        if (blocks.length == 0) {
+            return "";
+        }
+        final StringBuilder out = new StringBuilder();
+        for (final CodeBlockSpan block : blocks) {
+            final int start = body.getSpanStart(block);
+            final int end = body.getSpanEnd(block);
+            if (end <= start) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append('\n');
+            }
+            out.append(body.subSequence(start, end).toString().replaceAll("(?m)[\\s\\u00A0]+$", "").trim());
+        }
+        return out.toString();
+    }
+
+    private void copyCode(@NonNull final Message message) {
+        final String code = plainCodeOf(message);
+        if (code.isEmpty()) {
+            return;
+        }
+        activity.copyTextToClipboard(code, R.string.code_copied_to_clipboard);
     }
 
     private void copyUrl(Message message) {
