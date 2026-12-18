@@ -2517,10 +2517,13 @@ public class NotificationService {
     Notification AppUpdateNotification(PendingIntent intent, String version, String filesize) {
         NotificationCompat.Builder mBuilder = new NotificationCompat.Builder(mXmppConnectionService, UPDATE_CHANNEL_ID);
         mBuilder.setContentTitle(mXmppConnectionService.getString(R.string.app_name));
-        mBuilder.setContentText(String.format(mXmppConnectionService.getString(R.string.update_available), version, filesize));
+        mBuilder.setContentText(filesize == null
+                ? mXmppConnectionService.getString(R.string.update_available_short, version)
+                : String.format(mXmppConnectionService.getString(R.string.update_available), version, filesize));
         mBuilder.setSmallIcon(R.drawable.ic_update_notification);
         mBuilder.setContentIntent(intent);
-        mBuilder.setOngoing(true);
+        // Tapping opens the updater, so the notification clears itself; a second check resets it.
+        mBuilder.setAutoCancel(true);
         return mBuilder.build();
     }
 

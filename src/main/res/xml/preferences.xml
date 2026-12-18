@@ -551,6 +551,11 @@
             android:summary="@string/pref_automatically_delete_attachments_description"
             android:title="@string/pref_automatically_delete_files" />
         <SwitchPreference
+            android:defaultValue="@bool/check_for_updates"
+            android:key="check_for_updates"
+            android:summary="@string/pref_check_for_updates_summary"
+            android:title="@string/pref_check_for_updates" />
+        <SwitchPreference
             android:defaultValue="@bool/show_links_inside"
             android:key="show_links_inside"
             android:summary="@string/pref_show_links_inside_summary"

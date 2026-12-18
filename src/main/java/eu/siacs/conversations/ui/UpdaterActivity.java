@@ -1,0 +1,401 @@
+package eu.siacs.conversations.ui;
+
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.AsyncTask;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.util.Log;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationManagerCompat;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.concurrent.TimeUnit;
+
+import eu.siacs.conversations.Config;
+import eu.siacs.conversations.R;
+import eu.siacs.conversations.entities.Account;
+import eu.siacs.conversations.persistance.FileBackend;
+import eu.siacs.conversations.services.NotificationService;
+import eu.siacs.conversations.services.UpdateService;
+import eu.siacs.conversations.utils.WakeLockHelper;
+import me.drakeet.support.toast.ToastCompat;
+import okhttp3.Call;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Downloads the APK the update notification points at and hands it to the system installer.
+ *
+ * <p>Reached only from the "update available" notification ({@link
+ * eu.siacs.conversations.services.UpdateService}). The user sees a short confirmation, the download
+ * runs with a progress dialog and a wake lock, and the APK is then opened through the existing
+ * {@code FileProvider} with {@code application/vnd.android.package-archive} so the platform shows
+ * its own install screen — the app never installs anything itself.
+ *
+ * <p>If the platform forbids installs from this app, {@link
+ * #openInstallFromUnknownSourcesDialogIfNeeded(boolean)} sends the user to
+ * {@code Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES} first; the download starts on the next attempt,
+ * once the permission is in place.
+ *
+ * <p>The APK goes to the private app directory (no storage permission needed) and any file left from
+ * an earlier attempt is removed before the new one is written.
+ */
+public class UpdaterActivity extends XmppActivity {
+
+    public static final String EXTRA_URL = "update_url";
+    public static final String EXTRA_VERSION = "update_version";
+    public static final String EXTRA_SIZE = "update_size";
+    public static final String EXTRA_CHANGELOG = "update_changelog";
+
+    private static final String APK_NAME = "jiddy-update.apk";
+
+    @Nullable
+    private String downloadUrl;
+    @Nullable
+    private String version;
+    private long size;
+    @Nullable
+    private String changelog;
+
+    private ProgressDialog progressDialog;
+    @Nullable
+    private DownloadTask downloadTask;
+    /** True while the user is on the system screen that allows installs from this app. */
+    private boolean waitingForInstallPermission;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        final Intent intent = getIntent();
+        downloadUrl = intent == null ? null : intent.getStringExtra(EXTRA_URL);
+        version = intent == null ? null : intent.getStringExtra(EXTRA_VERSION);
+        size = intent == null ? 0L : intent.getLongExtra(EXTRA_SIZE, 0L);
+        changelog = intent == null ? null : intent.getStringExtra(EXTRA_CHANGELOG);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (downloadUrl == null || version == null) {
+            // Nothing to do, e.g. the activity was restored without its extras.
+            finish();
+            return;
+        }
+        confirmAndDownload();
+    }
+
+    @Override
+    protected void refreshUiReal() {
+        // nothing to refresh: the screen has no persistent state of its own
+    }
+
+    @Override
+    public void onBackendConnected() {
+        // The updater does not need the XMPP service; the binding only exists because the base class
+        // does it for every screen.
+    }
+
+    /** Asks for confirmation, then starts the download (or the unknown-sources detour). */
+    private void confirmAndDownload() {
+        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        final String sizeText = size > 0
+                ? eu.siacs.conversations.utils.UIHelper.filesizeToString(size)
+                : getString(R.string.ok);
+        builder.setTitle(R.string.update_service);
+        builder.setMessage(getString(R.string.update_available, version, sizeText));
+        builder.setPositiveButton(R.string.update, (dialog, which) -> startDownload());
+        if (changelog != null && !changelog.trim().isEmpty()) {
+            builder.setNeutralButton(R.string.changelog, (dialog, which) -> showChangelog());
+        }
+        // Dismissing the offer counts as "not now": the stamp is pushed forward so the next check is a
+        // full day away, and the notification is cleared. Choosing "Напомнить позже" is not the same
+        // as being asked again on the next service restart.
+        builder.setNegativeButton(R.string.cancel, (dialog, which) -> postpone());
+        builder.setOnCancelListener(dialog -> postpone());
+        builder.create().show();
+    }
+
+    /** Pushes the next check a full interval away and clears the notification. */
+    private void postpone() {
+        Log.d(Config.LOGTAG, "AppUpdater: update offer dismissed, next check in "
+                + Config.UPDATE_CHECK_TIMER + "s");
+        UpdateService.noteCheck(this);
+        NotificationManagerCompat.from(this).cancel(NotificationService.UPDATE_NOTIFICATION_ID);
+        if (xmppConnectionService != null) {
+            xmppConnectionService.scheduleUpdateCheck();
+        }
+        finish();
+    }
+
+    private void showChangelog() {
+        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.changelog);
+        builder.setMessage(changelog);
+        builder.setPositiveButton(R.string.ok, null);
+        builder.create().show();
+    }
+
+    private void startDownload() {
+        if (downloadUrl == null) {
+            finish();
+            return;
+        }
+        // A sideloaded APK cannot be installed while the platform forbids installs from this app, so
+        // ask for the permission first and download only once it is allowed. Starting the download
+        // anyway would stack the progress dialog on top of the permission dialog and pull ~50 MB for
+        // nothing; the download resumes from onResume() when the user comes back.
+        if (!installFromUnknownSourceAllowed()) {
+            waitingForInstallPermission = true;
+            requestInstallPermission();
+            return;
+        }
+        showProgressAndDownload();
+    }
+
+    /** Explains the platform setting and opens the system screen that toggles it. */
+    private void requestInstallPermission() {
+        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.install_from_unknown_sources_disabled);
+        builder.setMessage(R.string.install_from_unknown_sources_disabled_dialog);
+        builder.setPositiveButton(R.string.next, (dialog, which) -> openUnknownSourcesSettings());
+        builder.setNegativeButton(R.string.cancel, (dialog, which) -> finish());
+        builder.setOnCancelListener(dialog -> finish());
+        builder.create().show();
+    }
+
+    private void openUnknownSourcesSettings() {
+        final Intent intent;
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+        } else {
+            intent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+        }
+        try {
+            startActivity(intent);
+        } catch (final android.content.ActivityNotFoundException e) {
+            ToastCompat.makeText(this, R.string.device_does_not_support_unknown_source_op, Toast.LENGTH_SHORT).show();
+            finish();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (!waitingForInstallPermission) {
+            return;
+        }
+        waitingForInstallPermission = false;
+        if (installFromUnknownSourceAllowed()) {
+            startDownload();
+        } else {
+            // Still forbidden: an install could not be shown, so there is no point downloading.
+            Log.d(Config.LOGTAG, "installs from this app are still disabled");
+            finish();
+        }
+    }
+
+    private void showProgressAndDownload() {
+        progressDialog = new ProgressDialog(this);
+        progressDialog.setMessage(getString(R.string.download_started));
+        progressDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        progressDialog.setIndeterminate(true);
+        progressDialog.setCancelable(false);
+        progressDialog.setCanceledOnTouchOutside(false);
+        progressDialog.setMax(100);
+        progressDialog.show();
+        downloadTask = new DownloadTask();
+        downloadTask.execute(downloadUrl);
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        cancelDownload();
+    }
+
+    private void cancelDownload() {
+        if (downloadTask != null && downloadTask.getStatus() != AsyncTask.Status.FINISHED) {
+            downloadTask.cancel(true);
+        }
+        downloadTask = null;
+        if (progressDialog != null && progressDialog.isShowing()) {
+            progressDialog.dismiss();
+        }
+        progressDialog = null;
+    }
+
+    private File updateFile() {
+        // "Update" under getFilesDir() is the directory file_paths.xml already exposes for an app
+        // update ("<files-path name=update path=Update/>"), so the FileProvider can hand the APK to
+        // the installer without a new path entry.
+        final File dir = new File(getFilesDir(), "Update");
+        if (!dir.exists() && !dir.mkdirs()) {
+            Log.d(Config.LOGTAG, "could not create the update directory");
+        }
+        return new File(dir, APK_NAME);
+    }
+
+    /** Streams the APK into the private directory, then opens the installer. */
+    private final class DownloadTask extends AsyncTask<String, Integer, String> {
+
+        private PowerManager.WakeLock wakeLock;
+
+        @Override
+        protected void onPreExecute() {
+            final PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+            if (powerManager != null) {
+                wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jiddy:update");
+                WakeLockHelper.acquire(wakeLock);
+            }
+            // Drop a file left over from an earlier, interrupted attempt.
+            final File stale = updateFile();
+            if (stale.exists() && !stale.delete()) {
+                Log.d(Config.LOGTAG, "could not remove the previous update file");
+            }
+        }
+
+        @Override
+        protected void onProgressUpdate(Integer... progress) {
+            if (progressDialog != null) {
+                progressDialog.setIndeterminate(false);
+                progressDialog.setProgress(progress[0]);
+            }
+        }
+
+        @Override
+        protected String doInBackground(String... url) {
+            OutputStream output = null;
+            InputStream input = null;
+            try {
+                final HttpUrl httpUrl = HttpUrl.parse(url[0]);
+                if (httpUrl == null) {
+                    return "invalid url";
+                }
+                final Account account = xmppConnectionService == null || xmppConnectionService.getAccounts().isEmpty()
+                        ? null
+                        : xmppConnectionService.getAccounts().get(0);
+                final OkHttpClient.Builder builder = account == null
+                        ? new OkHttpClient.Builder()
+                        : xmppConnectionService.getHttpConnectionManager()
+                                .buildHttpClient(httpUrl, account, false).newBuilder();
+                // The APK is large, so the read timeout has to cover the whole transfer.
+                final OkHttpClient client = builder
+                        .callTimeout(0, TimeUnit.SECONDS)
+                        .build();
+                final Call call = client.newCall(new Request.Builder()
+                        .url(httpUrl)
+                        .header("User-Agent", "Jiddy-Android")
+                        .get()
+                        .build());
+                try (final Response response = call.execute()) {
+                    if (!response.isSuccessful()) {
+                        return "http " + response.code();
+                    }
+                    final ResponseBody body = response.body();
+                    if (body == null) {
+                        return "empty body";
+                    }
+                    final long total = body.contentLength();
+                    input = body.byteStream();
+                    output = new FileOutputStream(updateFile());
+                    final byte[] buffer = new byte[8192];
+                    long written = 0;
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        if (isCancelled()) {
+                            return "cancelled";
+                        }
+                        output.write(buffer, 0, read);
+                        written += read;
+                        if (total > 0) {
+                            publishProgress((int) (written * 100 / total));
+                        }
+                    }
+                    // A truncated transfer must not be offered to the installer.
+                    if (size > 0 && written != size) {
+                        return "short file " + written + "/" + size;
+                    }
+                }
+                return null;
+            } catch (final IOException | RuntimeException e) {
+                Log.d(Config.LOGTAG, "update download failed: " + e.getMessage());
+                return e.getMessage();
+            } finally {
+                try {
+                    if (output != null) output.close();
+                    if (input != null) input.close();
+                } catch (final IOException ignored) {
+                }
+            }
+        }
+
+        @Override
+        protected void onPostExecute(final String result) {
+            WakeLockHelper.release(wakeLock);
+            if (progressDialog != null && progressDialog.isShowing()) {
+                progressDialog.dismiss();
+            }
+            progressDialog = null;
+            downloadTask = null;
+            if (isFinishing()) {
+                return;
+            }
+            if (result != null) {
+                Log.d(Config.LOGTAG, "update download failed: " + result);
+                updateFile().delete();
+                ToastCompat.makeText(UpdaterActivity.this, R.string.download_failed_file_not_found, Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+            install();
+        }
+
+        @Override
+        protected void onCancelled() {
+            WakeLockHelper.release(wakeLock);
+            updateFile().delete();
+        }
+    }
+
+    /** Opens the downloaded APK in the system installer through the app's FileProvider. */
+    private void install() {
+        final File apk = updateFile();
+        if (!apk.exists()) {
+            finish();
+            return;
+        }
+        final Uri uri;
+        try {
+            uri = FileBackend.getUriForFile(this, apk);
+        } catch (final SecurityException e) {
+            Log.d(Config.LOGTAG, "no permission to hand the update to the installer: " + e.getMessage());
+            finish();
+            return;
+        }
+        final Intent install = new Intent(Intent.ACTION_VIEW);
+        install.setDataAndType(uri, "application/vnd.android.package-archive");
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(install);
+        } catch (final Exception e) {
+            Log.d(Config.LOGTAG, "no installer available: " + e.getMessage());
+            ToastCompat.makeText(this, R.string.no_application_found_to_open_file, Toast.LENGTH_LONG).show();
+        }
+        finish();
+    }
+}

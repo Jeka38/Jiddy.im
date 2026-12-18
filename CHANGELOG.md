@@ -1,6 +1,102 @@
 ### Changelog
 
+#### Version 1.0.19
+* **in-app update check**: once a day the client reads the project's latest GitHub release and posts a notification when a newer version exists. Tapping it offers the update — the right APK for the device is downloaded (`arm64-v8a`, otherwise the universal build), installs from unknown sources are requested first when the platform forbids them, and the file is handed to the system installer. Dismissing the offer postpones the next question by exactly one day. Builds installed from Play/F-Droid are never checked; the switch is "Look for updates" (on by default)
+
+#### Version 1.0.18
+* **link previews are opt-in and cheap**: "Show previews of web links in chat" (on by default) now also drives the inline image/video preview of a pasted link. An extension-less link is classified once with a `HEAD` request and the answer is cached, so scrolling a chat makes no further requests — an ordinary web page used to be downloaded in full on every rebind. A remote video shows its real first frame (fetched once and cached) instead of the previous message's picture
+* pasted media opens in the **internal viewer** for videos too, not an external app; a remote video is streamed by the player, and a metadata failure no longer sends it outside
+* **code blocks reworked**: the card is drawn in the Psi-im palette by default, the nested scroller is gone (a long listing grows the row and scrolls with the chat), and the code is copied only from the full-width "Copy code" button at the bottom of the card or the "Copy code" context-menu item — a tap on the code itself no longer copies anything or opens the menu
+* **text next to code**: a line that opens with prose and only then gives the code ("вап private void f() {") keeps the prose as ordinary text and starts the card where the code does; a call that continues on the next line (`name(` without a closing bracket) still counts as code, so a listing is not split in two
+* **fix: crash when a `content://` provider cursor cannot be read** — attaching a file no longer throws `IllegalStateException: Couldn't read row … from CursorWindow` while the provider's window is still filling (Android 17)
+* **fix: the play badge of a video file opens the video again** — tapping the icon did nothing while a tap beside it worked
+* colored room nicknames are on by default
+
+#### Version 1.0.17
+* **fix: crash on every trim-memory callback** — the app-lock handler called the deprecated `getRunningTasks` and dereferenced a null `topActivity`, crashing every activity (Android 11)
+* **XEP-0092**: report the OS version and device (`Android <release> @ <manufacturer> <model>`) instead of a bare "Android"
+* the Jiddy logo is a vector now (no per-density rasters), and the stale Monocles drawables were dropped
+* drop the beta suffix from the build
+
+#### Version 1.0.16
+* **fix: caps (XEP-0115) are consistent again** — the presence `<c/>` and the disco#info reply are built from one feature set, so the advertised `ver` hash matches; `http://jabber.org/protocol/xhtml-im` is no longer advertised and `urn:xmpp:markup:0` is
+* **conference invites tamed**: a room we are already in is dropped silently (including a restart replaying the invite from MAM), a bridge invite is joined silently with an autojoin bookmark, and the rest are limited to a few notifications per burst instead of one per invitation
+* **code listings are readable**: a listing pasted as plain text is carded automatically, only the lines that look like code become the card (the prose stays ordinary text), and a long-press on the card opens the message menu
+
+#### Version 1.0.15
+* fix: never leave a read message in the notification shade
+* message gestures reworked (`SwipeToQuoteLayout`): a start-to-end swipe quotes, tap and long press open the menu from anywhere in the row (including media and link previews), and a tap on a URL or "show more" no longer also opens the menu
+* the outgoing body is sent **exactly as typed** — inline XEP-0393 directives are no longer stripped from the wire body
+
+#### Version 1.0.14
+* fix: dismiss notifications for messages read via MDS (XEP-0490)
+
+#### Version 1.0.13
+* perf: stop rebinding the whole message list on every read callback — `markRead`/`markReadUpTo` notify the UI only when a read state actually changed
+
+#### Version 1.0.12
+* **invitations rewritten for XEP-0401**: "Invite to server" runs `urn:xmpp:invite#create-account` and shows the server-supplied link and QR code; the hard-coded Monocles landing pages are gone. An incoming XEP-0379 PARS subscription with our `preauth` token is approved automatically
+* scan a JID from a QR code in the JID and "join public room" fields
+
+#### Version 1.0.11
+* fix: an already-seen reaction no longer surfaces again after a MAM re-sync or server re-delivery
+* fix: remove the duplicate group badge from conference details
+
+#### Version 1.0.10
+* fix: a hostname/port entered in the account editor is honoured without enabling the global "extended connection settings" switch
+
+#### Version 1.0.9
+* an incoming conference invite is no longer accepted silently — the dialog offers join / decline, and no auto-join bookmark is created without asking
+
+#### Version 1.0.8
+* collapse host, port, proxy, WebSocket and BOSH into a spoiler on the account screen so the JID and password stay visible
+
+#### Version 1.0.7
+* fix: WebSocket and BOSH keep the XMPP stream alive past `<open/>` (the framed transports ended in `INCOMPATIBLE_SERVER`)
+
+#### Version 1.0.6
+* XMPP over BOSH (XEP-0124 / XEP-0206)
+
+#### Version 1.0.5
+* XMPP over WebSocket (RFC 7395)
+
+#### Version 1.0.4
+* MDS (XEP-0490) read sync: a chat read in another client is marked read here too (rooms and MUC PMs included)
+* JID buttons are safer, and a file missing from storage can be downloaded again instead of turning into plain text
+* drop the MDS/Muji file logging and widen the MDS node reads
+
+#### Version 1.0.3
+* add a full Arabic translation
+
+#### Version 1.0.2
+* version bump after the Jiddy rebrand
+
+#### Version 1.0.1
+* first Jiddy build: rebranded from Monocles Chat, new icon and chat backgrounds
+* sync MUC private messages sent from another client
+* split MUC participants into registered and unregistered sections
+* hot-swappable Psi+ client iconset
+* Russian `select_all` translation
+
+#### Version 1.9.1.72
+* rebrand the app to Jiddy: new icon and chat backgrounds, the caps node and own-avatar load follow
+
+#### Version 1.9.1.71
+* add an XML console
+* cleared XEP-0444 reactions are hidden
+* preserve shared/attached file captions
+* group MUC participants by affiliation
+* show the message context menu at the tap location
+* show voiceless MUC participants as guests
+
 #### Version 1.9.1.67
+* quick responses (XEP-0439) and media-browser multi-select
+* address XEP-0308 corrections by the peer-visible origin-id
+* show the HTTP Upload (XEP-0385) description behind a toggle
+* Psi-im palette; complete XEP-0054 photo support (vcard-temp photos as avatars)
+* restore SIMS Jingle transfers and MUC PM history
+* redesign XEP-0393 quotes (sender name and timestamp in the reply preview)
+* keep MUC nicks containing `@` intact; allow editing in private conversations
 * **the ``` fence lines of a code block are no longer shown**: a message that still carries the Markdown fences in its body (another client, a bridge) used to render stray ``` / ```bash above and below the card — they are now dropped from the rendered message, while the language still appears in the card header
 
 #### Version 1.9.1.66

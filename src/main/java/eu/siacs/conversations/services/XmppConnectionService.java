@@ -289,6 +289,8 @@ public class XmppConnectionService extends Service {
     public static final String ACTION_CALL_INTEGRATION_SERVICE_STARTED = "call_integration_service_started";
     private static final String ACTION_POST_CONNECTIVITY_CHANGE = "eu.siacs.conversations.POST_CONNECTIVITY_CHANGE";
     public static final String ACTION_RENEW_UNIFIED_PUSH_ENDPOINTS = "eu.siacs.conversations.UNIFIED_PUSH_RENEW";
+    /** Runs the daily release check; armed as a repeating alarm that {@link EventReceiver} forwards. */
+    public static final String ACTION_CHECK_FOR_UPDATES = "eu.siacs.conversations.CHECK_FOR_UPDATES";
     public static final String FDroid = "org.fdroid.fdroid";
     public static final String PlayStore = "com.android.vending";
     private static final String SETTING_LAST_ACTIVITY_TS = "last_activity_timestamp";
@@ -1212,6 +1214,9 @@ public class XmppConnectionService extends Service {
                     scheduleAutoPresenceAlarm();
                 }
                 break;
+            case ACTION_CHECK_FOR_UPDATES:
+                checkForUpdates("alarm");
+                break;
             case ACTION_FCM_MESSAGE_RECEIVED:
                 Log.d(Config.LOGTAG, "push message arrived in service. account");
                 break;
@@ -2012,6 +2017,10 @@ public class XmppConnectionService extends Service {
         ScheduleAutomaticExport();
         // cancel scheduled exporter
         CancelAutomaticExport(false);
+        //daily release check: arm the alarm and run one check now, so a fresh install does not wait
+        //a day for the first result
+        scheduleUpdateCheck();
+        checkForUpdates("startup");
     }
 
     public void updateNotificationChannels() {
@@ -8131,6 +8140,100 @@ public class XmppConnectionService extends Service {
         final String installedFrom = packageManager.getInstallerPackageName(packageID);
         Log.d(Config.LOGTAG, "Messenger installed from " + installedFrom);
         return installedFrom;
+    }
+
+    /**
+     * Whether the build was installed by a store that updates it itself (Play Store, F-Droid). The
+     * in-app updater stays out of the way then: a store release must not be replaced by a sideloaded
+     * APK, and F-Droid forbids self-updating.
+     */
+    public boolean installedFromStore() {
+        final String installedFrom = installedFrom();
+        return PlayStore.equals(installedFrom) || FDroid.equals(installedFrom);
+    }
+
+    /**
+     * Looks for a newer release and posts a notification when there is one. Runs on a background
+     * thread (it performs one HTTP request), and is a no-op when the user turned the check off or the
+     * app was installed by a store.
+     *
+     * <p>The check runs at most once per {@link Config#UPDATE_CHECK_TIMER}: the daily alarm and the
+     * "run on startup" call both consult the same stamp, which is also refreshed when the user
+     * dismisses the update offer. That keeps the service restarts from hitting GitHub (60
+     * unauthenticated requests an hour) and makes a declined update stay declined for a day.
+     *
+     * @param trigger what asked for the check ({@code "alarm"}, {@code "startup"}, {@code "enabled"})
+     */
+    public void checkForUpdates(final String trigger) {
+        if (!getBooleanPreference(SettingsActivity.CHECK_FOR_UPDATES, R.bool.check_for_updates)) {
+            return;
+        }
+        if (!UpdateService.isCheckDue(this)) {
+            Log.d(Config.LOGTAG, "skipping the update check (" + trigger + "), the last one was recent");
+            return;
+        }
+        if (updateCheckInProgress.compareAndSet(false, true)) {
+            mWebPreviewExecutor.execute(() -> {
+                try {
+                    Log.d(Config.LOGTAG, "checking for updates (" + trigger + ")");
+                    UpdateService.checkForUpdates(this);
+                } finally {
+                    // Record the attempt, not just a success: a failing host must not turn every
+                    // service restart into a request.
+                    UpdateService.noteCheck(this);
+                    updateCheckInProgress.set(false);
+                    // Re-arm from the new stamp, so the next check lands a day after this one.
+                    scheduleUpdateCheck();
+                }
+            });
+        }
+    }
+
+    private final AtomicBoolean updateCheckInProgress = new AtomicBoolean(false);
+
+    /**
+     * Arms the daily release check. Unlike the export alarm this needs no exact time, so
+     * {@code setInexactRepeating} is enough and the system may batch it with other wake-ups. The
+     * alarm targets {@link EventReceiver} (the same route auto-presence takes), which starts the
+     * service and lets {@link #onStartCommand} run the check.
+     */
+    public void scheduleUpdateCheck() {
+        if (!getBooleanPreference(SettingsActivity.CHECK_FOR_UPDATES, R.bool.check_for_updates)) {
+            cancelUpdateCheck();
+            return;
+        }
+        final AlarmManager alarmManager = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarmManager == null) {
+            return;
+        }
+        // One shot, aimed at "the last check plus a day" rather than at "now plus a day": the stamp
+        // also moves when the user dismisses the update offer, so re-arming from it keeps the promise
+        // that a declined update is asked about again only after a full day. The check itself re-arms
+        // the next one, which is what turns the single shot into a daily repeat.
+        final long interval = TimeUnit.SECONDS.toMillis(Config.UPDATE_CHECK_TIMER);
+        final long due = UpdateService.lastCheck(this) + interval;
+        final long triggerAt = Math.max(due, System.currentTimeMillis() + 60_000L);
+        try {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, updateCheckPendingIntent());
+            Log.d(Config.LOGTAG, "scheduled the next update check");
+        } catch (final RuntimeException e) {
+            Log.d(Config.LOGTAG, "unable to schedule the update check: " + e.getMessage());
+        }
+    }
+
+    public void cancelUpdateCheck() {
+        final AlarmManager alarmManager = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarmManager != null) {
+            alarmManager.cancel(updateCheckPendingIntent());
+        }
+    }
+
+    private PendingIntent updateCheckPendingIntent() {
+        final Intent intent = new Intent(this, EventReceiver.class);
+        intent.setAction(ACTION_CHECK_FOR_UPDATES);
+        return PendingIntent.getBroadcast(this, 3, intent, s()
+                ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                : PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     public ShortcutService getShortcutService() {

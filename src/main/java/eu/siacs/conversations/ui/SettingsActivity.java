@@ -114,6 +114,7 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
     public static final String QUICK_SHARE_ATTACHMENT_CHOICE = "quick_share_attachment_choice";
     public static final String NUMBER_OF_ACCOUNTS = "number_of_accounts";
     public static final String PLAY_GIF_INSIDE = "play_gif_inside";
+    public static final String CHECK_FOR_UPDATES = "check_for_updates";
     public static final String SHOW_LINKS_INSIDE = "show_links_inside";
     public static final String SHOW_HTTP_UPLOAD_DESCRIPTION = "show_http_upload_description";
     public static final String SHOW_MAPS_INSIDE = "show_maps_inside";
@@ -1186,6 +1187,14 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             reconnectAccounts();
         } else if (name.equals(SHOW_LINKS_INSIDE) || name.equals("show_less_avatars") || name.equals(SHOW_HTTP_UPLOAD_DESCRIPTION)) {
             refreshUiReal();
+        } else if (name.equals(CHECK_FOR_UPDATES)) {
+            // Re-arm (or drop) the daily alarm, and run one check right away when it was just enabled.
+            if (preferences.getBoolean(name, true)) {
+                xmppConnectionService.scheduleUpdateCheck();
+                xmppConnectionService.checkForUpdates("enabled");
+            } else {
+                xmppConnectionService.cancelUpdateCheck();
+            }
         } else if (name.equals("show_record_voice_btn")) {
             recreate();
         } else if (name.equals(AUTOMATIC_MESSAGE_DELETION)) {

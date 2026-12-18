@@ -892,6 +892,8 @@
     <string name="pref_show_dynamic_tags_summary">Разрешить организацию с помощью тегов</string>
     <string name="pref_show_foreground_service">Использовать фоновую службу</string>
     <string name="pref_show_foreground_service_summary">Некоторые устройства Android закрывают приложения по прошествии некоторого времени, и вы теряете возможность получать новые сообщения. Если вы столкнулись с такой проблемой - попробуйте активировать фоновую службу. Имейте ввиду, что если эта опция включена - значок уведомления будет отображаться постоянно.</string>
+    <string name="pref_check_for_updates">Проверять обновления</string>
+    <string name="pref_check_for_updates_summary">Раз в сутки проверять релизы проекта и сообщать, когда доступна новая версия. Для сборок, установленных из магазина, не используется.</string>
     <string name="pref_show_links_inside">Предпросмотр ссылок в чате</string>
     <string name="pref_show_links_inside_summary">Показывать картинки и видео из вставленных ссылок прямо в чате, а для веб-страницы — карточку с заголовком и описанием. Потребуется соединение с сервером из ссылки. Если выключено, ссылки остаются просто текстом.</string>
     <string name="pref_show_http_upload_description">Показывать описание HTTP Upload</string>
@@ -1266,11 +1268,16 @@
     <string name="unpublish_pgp_message">Вы уверены, что хотите удалить ваш открытый OpenPGP ключ из вашего уведомления о присутствии?
 \nВаши контакты больше не смогут посылать вам зашифрованные OpenPGP сообщения.</string>
     <string name="until_further_notice">До особого распоряжения</string>
+    <string name="update_service">Обновление приложения</string>
+    <string name="update_available_short">Доступна версия %1$s</string>
     <string name="update_available">Доступна версия %1$s.
 \n
 \nРазмер: %2$s
 \n
 \nОбновить до версии %1$s сейчас\?</string>
+    <string name="update">Обновить</string>
+    <string name="changelog">Что нового</string>
+    <string name="download_started">Скачивание обновления…</string>
     <string name="updated_to_monocles">Мы успешно обновили Monocles Messenger до Jiddy
 \n
 \nСотрудничество проектов Jiddy и Monocles Messenger было расширено в ноябре 2020 года. В будущем приложение Monocles Messenger будет развиваться как Jiddy.

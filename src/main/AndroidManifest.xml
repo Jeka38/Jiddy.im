@@ -527,6 +527,12 @@
             android:theme="@style/Base.Theme.MaterialComponents" />
         <activity android:name=".ui.MemorizingActivity" />
         <activity
+            android:name=".ui.UpdaterActivity"
+            android:label="@string/update_service"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true" />
+        <activity
             android:name=".ui.MediaBrowserActivity"
             android:label="@string/media_browser"
             android:exported="false"
