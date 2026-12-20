@@ -159,8 +159,8 @@ android {
         targetSdkVersion 34
 
         // versionNameSuffix " -beta_(13.12.2026)" // " beta_(XXXX-XX-XX)" // activate for beta versions
-        versionCode 519
-        versionName "1.0.19"
+        versionCode 520
+        versionName "1.0.20"
         //resConfigs "en"
 
         archivesBaseName += "-$versionName"

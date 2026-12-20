@@ -839,6 +839,8 @@
     <string name="pref_start_search">Direct Search</string>
     <string name="pref_sort_by_last_message">Sort chats and contacts by last message</string>
     <string name="pref_sort_by_last_message_summary">Order chats, contacts and rooms by the most recent message</string>
+    <string name="pref_sort_unread_first">Unread chats first</string>
+    <string name="pref_sort_unread_first_summary">Show unread chats first, then read chats. Sort both lists alphabetically. Pinned chats stay on top.</string>
     <string name="pref_start_search_summary">At ‘Start Conversation’ screen open keyboard and place cursor in search field</string>
     <string name="paste_as_quote">Paste as quote</string>
     <string name="group_chat_avatar">Room avatar</string>

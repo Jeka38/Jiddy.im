@@ -1,5 +1,8 @@
 ### Changelog
 
+#### Version 1.0.20
+* add “Unread chats first” in Interface settings. Each group lists unread chats alphabetically, followed by read chats alphabetically. Pinned chats stay on top
+
 #### Version 1.0.19
 * **in-app update check**: once a day the client reads the project's latest GitHub release and posts a notification when a newer version exists. Tapping it offers the update — the right APK for the device is downloaded (`arm64-v8a`, otherwise the universal build), installs from unknown sources are requested first when the platform forbids them, and the file is handed to the system installer. Dismissing the offer postpones the next question by exactly one day. Builds installed from Play/F-Droid are never checked; the switch is "Look for updates" (on by default)
 

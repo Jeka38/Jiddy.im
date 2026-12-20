@@ -937,6 +937,8 @@
     <string name="pref_start_search">Прямой поиск</string>
     <string name="pref_sort_by_last_message">Сортировать чаты и контакты по последнему сообщению</string>
     <string name="pref_sort_by_last_message_summary">Сортировать чаты, контакты и комнаты по последнему сообщению</string>
+    <string name="pref_sort_unread_first">Сначала непрочитанные</string>
+    <string name="pref_sort_unread_first_summary">Сначала показывать непрочитанные чаты, затем прочитанные. Оба списка сортировать по алфавиту. Закреплённые чаты остаются сверху.</string>
     <string name="pref_start_search_summary">Открывать клавиатуру и помещать курсор в поле поиска на экране «Начать беседу»</string>
     <string name="pref_theme_auto">Автоматическая</string>
     <string name="pref_theme_black">Чёрная (AMOLED)</string>

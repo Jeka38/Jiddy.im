@@ -111,6 +111,7 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
     public static final String ENABLE_MULTI_ACCOUNTS = "enable_multi_accounts";
     public static final String SHOW_OWN_ACCOUNTS = "show_own_accounts";
     public static final String SORT_BY_LAST_MESSAGE = "sort_by_last_message";
+    public static final String SORT_UNREAD_FIRST = "sort_unread_first";
     public static final String QUICK_SHARE_ATTACHMENT_CHOICE = "quick_share_attachment_choice";
     public static final String NUMBER_OF_ACCOUNTS = "number_of_accounts";
     public static final String PLAY_GIF_INSIDE = "play_gif_inside";
@@ -1207,7 +1208,7 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             updateTheme();
         } else if (name.equals(USE_UNICOLORED_CHATBG)) {
             xmppConnectionService.updateConversationUi();
-        } else if (name.equals(SORT_BY_LAST_MESSAGE)) {
+        } else if (name.equals(SORT_BY_LAST_MESSAGE) || name.equals(SORT_UNREAD_FIRST)) {
             xmppConnectionService.updateConversationUi();
         }
         else if (UnifiedPushDistributor.PREFERENCES.contains(name)) {

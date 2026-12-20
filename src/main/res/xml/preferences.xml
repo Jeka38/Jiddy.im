@@ -236,6 +236,11 @@
             android:key="sort_by_last_message"
             android:summary="@string/pref_sort_by_last_message_summary"
             android:title="@string/pref_sort_by_last_message" />
+        <SwitchPreference
+            android:defaultValue="@bool/sort_unread_first"
+            android:key="sort_unread_first"
+            android:summary="@string/pref_sort_unread_first_summary"
+            android:title="@string/pref_sort_unread_first" />
         </PreferenceCategory>
     </PreferenceScreen>
     <!--Notifications-->

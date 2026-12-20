@@ -1293,10 +1293,7 @@ public class StartConversationActivity extends XmppActivity implements XmppConne
             );
         }
 
-            Collections.sort(this.contacts);
-            if (getBooleanPreference(SettingsActivity.SORT_BY_LAST_MESSAGE, R.bool.sort_by_last_message)) {
-                this.contacts.sort(this::compareByLastMessage);
-            }
+            sortItems(this.contacts);
             if (TextUtils.isEmpty(needle)) {
                 groupContacts();
             }
@@ -1372,10 +1369,7 @@ public class StartConversationActivity extends XmppActivity implements XmppConne
                 }
             }
         }
-        Collections.sort(this.conferences);
-        if (getBooleanPreference(SettingsActivity.SORT_BY_LAST_MESSAGE, R.bool.sort_by_last_message)) {
-            this.conferences.sort(this::compareByLastMessage);
-        }
+        sortItems(this.conferences);
 
         if (binding.startConversationViewPager.getCurrentItem() == 1) {
             // Tag navigation UI
@@ -1393,22 +1387,14 @@ public class StartConversationActivity extends XmppActivity implements XmppConne
         mConferenceAdapter.notifyDataSetChanged();
     }
 
-    private int compareByLastMessage(final ListItem a, final ListItem b) {
-        final long timeA = getLastMessageTime(a);
-        final long timeB = getLastMessageTime(b);
-        if (timeA != timeB) {
-            return Long.compare(timeB, timeA);
+    private void sortItems(final List<ListItem> items) {
+        final XmppConnectionService service = xmppConnectionService;
+        if (service == null) {
+            Collections.sort(items);
+            return;
         }
-        return a.compareTo(b);
-    }
-
-    private long getLastMessageTime(final ListItem item) {
-        final Jid jid = item.getJid();
-        if (jid == null || xmppConnectionService == null) {
-            return 0;
-        }
-        final Conversation conversation = xmppConnectionService.find(item.getAccount(), jid);
-        return conversation == null ? 0 : conversation.getSortableTimeExcludingStatusMessages();
+        service.sortByConversation(items, item -> item.getJid() == null ? null
+                : service.find(item.getAccount(), item.getJid()), ListItem::compareTo);
     }
 
     private void groupContacts() {

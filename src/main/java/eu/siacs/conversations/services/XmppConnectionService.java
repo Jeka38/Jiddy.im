@@ -14,6 +14,7 @@ import static eu.siacs.conversations.ui.SettingsActivity.ENABLE_MULTI_ACCOUNTS;
 import static eu.siacs.conversations.ui.SettingsActivity.INDICATE_RECEIVED;
 import static eu.siacs.conversations.ui.SettingsActivity.SHOW_OWN_ACCOUNTS;
 import static eu.siacs.conversations.ui.SettingsActivity.SORT_BY_LAST_MESSAGE;
+import static eu.siacs.conversations.ui.SettingsActivity.SORT_UNREAD_FIRST;
 import static eu.siacs.conversations.ui.SettingsActivity.USE_INNER_STORAGE;
 import static eu.siacs.conversations.utils.Compatibility.hasStoragePermission;
 import static eu.siacs.conversations.utils.RichPreview.RICH_LINK_METADATA;
@@ -27,7 +28,10 @@ import com.kedia.ogparser.JsoupProxy;
 import com.kedia.ogparser.OpenGraphCallback;
 import com.kedia.ogparser.OpenGraphParser;
 import com.kedia.ogparser.OpenGraphResult;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.function.Function;
 
 import de.monocles.mod.EmojiSearch;
 import eu.siacs.conversations.ui.ConversationsActivity;
@@ -3720,6 +3724,33 @@ public class XmppConnectionService extends Service {
         }
     }
 
+    public <T> void sortByConversation(final List<T> items, final Function<T, Conversation> resolve,
+                                       final Comparator<T> fallback) {
+        final boolean unreadFirst = getBooleanPreference(SORT_UNREAD_FIRST, R.bool.sort_unread_first);
+        if (!unreadFirst) {
+            if (!getBooleanPreference(SORT_BY_LAST_MESSAGE, R.bool.sort_by_last_message)) {
+                items.sort(fallback);
+                return;
+            }
+            final Map<T, Long> times = new IdentityHashMap<>();
+            for (T item : items) {
+                final Conversation conversation = resolve.apply(item);
+                times.put(item, conversation == null ? 0L : conversation.getSortableTimeExcludingStatusMessages());
+            }
+            items.sort(Comparator.<T>comparingLong(times::get).reversed().thenComparing(fallback));
+            return;
+        }
+        final Set<T> unread = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (T item : items) {
+            final Conversation conversation = resolve.apply(item);
+            if (conversation != null && conversation.unreadCount() > 0) {
+                unread.add(item);
+            }
+        }
+        items.sort(Comparator.<T>comparingInt(item -> unread.contains(item) ? 0 : 1)
+                .thenComparing(fallback));
+    }
+
     public void populateWithOrderedConversations(final List<Conversation> list) {
         populateWithOrderedConversations(list, true, true);
     }
@@ -3755,22 +3786,14 @@ public class XmppConnectionService extends Service {
                     return indexA - indexB;
                 });
             } else {
-                if (getBooleanPreference(SORT_BY_LAST_MESSAGE, R.bool.sort_by_last_message)) {
-                    Collections.sort(list, (a, b) -> ComparisonChain.start()
-                            .compareFalseFirst(b.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false), a.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false))
-                            .compareFalseFirst(b.getAccount().isEnabled(), a.getAccount().isEnabled())
-                            .compare(b.getSortableTimeExcludingStatusMessages(), a.getSortableTimeExcludingStatusMessages())
-                            .compare(a.getName().toString(), b.getName().toString(), String.CASE_INSENSITIVE_ORDER)
-                            .compare(a.getUuid(), b.getUuid())
-                            .result());
-                } else {
-                    Collections.sort(list, (a, b) -> ComparisonChain.start()
-                            .compareFalseFirst(b.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false), a.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false))
-                            .compareFalseFirst(b.getAccount().isEnabled(), a.getAccount().isEnabled())
-                            .compare(a.getName().toString(), b.getName().toString(), String.CASE_INSENSITIVE_ORDER)
-                            .compare(a.getUuid(), b.getUuid())
-                            .result());
-                }
+                sortByConversation(list, Function.identity(), (a, b) -> ComparisonChain.start()
+                        .compare(a.getName().toString(), b.getName().toString(), String.CASE_INSENSITIVE_ORDER)
+                        .compare(a.getUuid(), b.getUuid())
+                        .result());
+                // Stable sort keeps the selected order within pinned and unpinned chats.
+                list.sort((a, b) -> Boolean.compare(
+                        b.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false),
+                        a.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false)));
             }
         } catch (IllegalArgumentException e) {
             //ignore
