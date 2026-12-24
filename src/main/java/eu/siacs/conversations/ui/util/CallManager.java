@@ -8,7 +8,6 @@ import static eu.siacs.conversations.ui.ConversationFragment.REQUEST_START_AUDIO
 import static eu.siacs.conversations.ui.ConversationFragment.REQUEST_START_VIDEO_CALL;
 
 
-import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Contact;
@@ -60,19 +59,10 @@ public class CallManager {
         }
         final Contact contact = conversation.getContact();
         if (contact == null) return;
-        if (Config.USE_JINGLE_MESSAGE_INIT && RtpCapability.jmiSupport(contact)) {
-            triggerRtpSession(contact.getAccount(), contact.getJid().asBareJid(), action, activity);
-        } else {
-            final RtpCapability.Capability capability;
-            if (action.equals(RtpSessionActivity.ACTION_MAKE_VIDEO_CALL)) {
-                capability = RtpCapability.Capability.VIDEO;
-            } else {
-                capability = RtpCapability.Capability.AUDIO;
-            }
-            PresenceSelector.selectFullJidForDirectRtpConnection(activity, contact, capability, fullJid -> {
-                triggerRtpSession(contact.getAccount(), fullJid, action, activity);
-            });
-        }
+        final var capability = RtpSessionActivity.ACTION_MAKE_VIDEO_CALL.equals(action)
+                ? RtpCapability.Capability.VIDEO : RtpCapability.Capability.AUDIO;
+        PresenceSelector.selectFullJidForDirectRtpConnection(activity, contact, capability,
+                target -> triggerRtpSession(account, target, action, activity));
     }
 
     private static void triggerRtpSession(final Account account, final Jid with, final String action, XmppActivity activity) {

@@ -87,6 +87,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
             pendingIceCandidates = new LinkedList<>();
     private final OmemoVerification omemoVerification = new OmemoVerification();
     public final CallIntegration callIntegration;
+    private volatile JingleConnectionManager.RtpSessionProposal pendingDevice;
     private final Message message;
     // XEP-0272: Multiparty Jingle (Muji). Non-null when this session belongs to a Muji conference
     private final Jid mujiRoom;
@@ -144,12 +145,23 @@ public class JingleRtpConnection extends AbstractJingleConnection
         this(jingleConnectionManager, id, initiator, callIntegration, null);
     }
 
+    JingleRtpConnection(JingleConnectionManager manager, Id id, JingleConnectionManager.RtpSessionProposal proposal) {
+        this(manager, id, id.account.getJid(), proposal.getCallIntegration(), null, proposal);
+        this.proposedMedia = proposal.media;
+    }
+
     private JingleRtpConnection(
             final JingleConnectionManager jingleConnectionManager,
             final Id id,
             final Jid initiator,
             final CallIntegration callIntegration,
             final Jid mujiRoom) {
+        this(jingleConnectionManager, id, initiator, callIntegration, mujiRoom, null);
+    }
+
+    private JingleRtpConnection(JingleConnectionManager jingleConnectionManager, Id id, Jid initiator,
+                                CallIntegration callIntegration, Jid mujiRoom,
+                                JingleConnectionManager.RtpSessionProposal pendingDevice) {
         super(jingleConnectionManager, id, initiator);
         // Muji sessions must not create a 1:1 conversation with every participant; use the MUC
         final Conversation conversation =
@@ -167,7 +179,8 @@ public class JingleRtpConnection extends AbstractJingleConnection
                         Message.TYPE_RTP_SESSION,
                         id.sessionId);
         this.callIntegration = callIntegration;
-        this.callIntegration.setCallback(this);
+        this.pendingDevice = pendingDevice;
+        if (pendingDevice == null) this.callIntegration.setCallback(this);
         this.mujiRoom = mujiRoom;
         if (mujiRoom != null) {
             // Muji conference sessions must not beep for every peer connection on every
@@ -178,6 +191,47 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     public boolean isMuji() {
         return mujiRoom != null;
+    }
+
+    boolean isPendingDevice() {
+        return pendingDevice != null;
+    }
+
+    // Called with both the connection and proposal locks held.
+    void activateDeviceCall() {
+        pendingDevice = null;
+    }
+
+    void startDeviceCallAsync() {
+        webRTCWrapper.execute(this::startDeviceCall);
+    }
+
+    private synchronized void startDeviceCall() {
+        if (!isPendingDevice() || isTerminated()) return;
+        if (id.account.getXmppConnection() == null) {
+            cancelDeviceCall();
+            return;
+        }
+        sendSessionInitiate();
+    }
+
+    private void cancelDeviceCall() {
+        cancelDeviceCall(false);
+    }
+
+    void cancelDeviceCallAsync(boolean answeredElsewhere) {
+        webRTCWrapper.execute(() -> cancelDeviceCall(answeredElsewhere));
+    }
+
+    private synchronized void cancelDeviceCall(boolean answeredElsewhere) {
+        if (!isPendingDevice() || isTerminated()) return;
+        webRTCWrapper.close();
+        if (state == State.NULL) {
+            transitionOrThrow(State.TERMINATED_APPLICATION_FAILURE);
+            finish();
+        } else {
+            sendSessionTerminate(answeredElsewhere ? Reason.SUCCESS : Reason.CANCEL, null, null);
+        }
     }
 
     private boolean shouldPlayMujiJoinChime() {
@@ -192,6 +246,10 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     @Override
     synchronized void deliverPacket(final JinglePacket jinglePacket) {
+        if (isPendingDevice() && (state == State.NULL || isTerminated())) {
+            respondWithOutOfOrder(jinglePacket);
+            return;
+        }
         switch (jinglePacket.getAction()) {
             case SESSION_INITIATE -> receiveSessionInitiate(jinglePacket);
             case TRANSPORT_INFO -> receiveTransportInfo(jinglePacket);
@@ -216,6 +274,10 @@ public class JingleRtpConnection extends AbstractJingleConnection
     @Override
     synchronized void notifyRebound() {
         if (isTerminated()) {
+            return;
+        }
+        if (isPendingDevice()) {
+            cancelDeviceCall();
             return;
         }
         webRTCWrapper.close();
@@ -260,14 +322,19 @@ public class JingleRtpConnection extends AbstractJingleConnection
                             + previous);
             return;
         }
+        if (isPendingDevice() && wrapper.reason == Reason.DECLINE) {
+            jingleConnectionManager.deviceCallDeclined(pendingDevice, this);
+        }
         webRTCWrapper.close();
         final State target = reasonToState(wrapper.reason);
         transitionOrThrow(target);
         if (!isMuji() && isResponder()
                 && (previous == State.PROPOSED || previous == State.SESSION_INITIALIZED)) {
-            message.markUnread();
             xmppConnectionService.getNotificationService().cancelIncomingCallNotification();
-            xmppConnectionService.getNotificationService().pushMissedCallNow(message);
+            if (wrapper.reason != Reason.SUCCESS) {
+                message.markUnread();
+                xmppConnectionService.getNotificationService().pushMissedCallNow(message);
+            }
         }
         writeLogMessage(target);
         finish();
@@ -1323,15 +1390,22 @@ public class JingleRtpConnection extends AbstractJingleConnection
                                 id.account.getJid().asBareJid()
                                         + ": improperly formatted contents in session-accept",
                                 throwable);
-                        webRTCWrapper.close();
-                        sendSessionTerminate(Reason.ofThrowable(throwable), throwable.getMessage());
+                        synchronized (JingleRtpConnection.this) {
+                            if (isTerminated()) return;
+                            webRTCWrapper.close();
+                            sendSessionTerminate(Reason.ofThrowable(throwable), throwable.getMessage());
+                        }
                     }
                 },
                 MoreExecutors.directExecutor());
     }
 
-    private void receiveSessionAccept(
+    private synchronized void receiveSessionAccept(
             final JinglePacket jinglePacket, final RtpContentMap contentMap) {
+        if (isTerminated()) {
+            respondOk(jinglePacket);
+            return;
+        }
         try {
             contentMap.requireContentDescriptions();
             contentMap.requireDTLSFingerprint();
@@ -1348,6 +1422,8 @@ public class JingleRtpConnection extends AbstractJingleConnection
         }
         final Set<Media> initiatorMedia = this.initiatorRtpContentMap.getMedia();
         if (!initiatorMedia.equals(contentMap.getMedia())) {
+            respondOk(jinglePacket);
+            webRTCWrapper.close();
             sendSessionTerminate(
                     Reason.SECURITY_ERROR,
                     String.format(
@@ -1355,9 +1431,14 @@ public class JingleRtpConnection extends AbstractJingleConnection
                             this.proposedMedia, contentMap.getMedia()));
             return;
         }
-        Log.d(
-                Config.LOGTAG,
-                "processing session-accept with " + contentMap.contents.size() + " contents");
+        // Only a valid answer can take ownership of the shared call.
+        if (isPendingDevice() && (state != State.SESSION_INITIALIZED
+                || !jingleConnectionManager.claimDeviceCall(pendingDevice, this))) {
+            respondOk(jinglePacket);
+            cancelDeviceCall(true);
+            return;
+        }
+        Log.d(Config.LOGTAG, "processing session-accept with " + contentMap.contents.size() + " contents");
         if (transition(State.SESSION_ACCEPTED)) {
             respondOk(jinglePacket);
             receiveSessionAccept(contentMap);
@@ -1593,7 +1674,14 @@ public class JingleRtpConnection extends AbstractJingleConnection
                     from, Propose.upgrade(message), serverMessageId, timestamp);
             case "proceed" -> receiveProceed(
                     from, Proceed.upgrade(message), serverMessageId, timestamp);
-            case "retract" -> receiveRetract(from, serverMessageId, timestamp);
+            case "retract" -> {
+                Element reason = message.findChild("reason", Namespace.JINGLE);
+                if (from.equals(id.with) && reason != null && reason.hasChild("success") && transition(State.ACCEPTED)) {
+                    acceptedOnOtherDevice(serverMessageId, timestamp);
+                } else {
+                    receiveRetract(from, serverMessageId, timestamp);
+                }
+            }
             case "reject" -> receiveReject(from, serverMessageId, timestamp);
             case "accept" -> receiveAccept(from, serverMessageId, timestamp);
         }
@@ -1925,7 +2013,15 @@ public class JingleRtpConnection extends AbstractJingleConnection
         }
         final boolean includeCandidates = remoteHasSdpOfferAnswer();
         try {
-            setupWebRTC(media, iceServers, !includeCandidates);
+            if (isPendingDevice()) {
+                if (!pendingDevice.setupDevice(webRTCWrapper, xmppConnectionService)) {
+                    cancelDeviceCall();
+                    return;
+                }
+                webRTCWrapper.initializePeerConnection(media, iceServers, !includeCandidates);
+            } else {
+                setupWebRTC(media, iceServers, !includeCandidates);
+            }
         } catch (final WebRTCWrapper.InitializationException e) {
             Log.d(Config.LOGTAG, id.account.getJid().asBareJid() + ": unable to initialize WebRTC");
             webRTCWrapper.close();
@@ -1961,6 +2057,10 @@ public class JingleRtpConnection extends AbstractJingleConnection
     }
 
     private void sendRetract(final Reason reason) {
+        if (isPendingDevice()) {
+            cancelDeviceCall();
+            return;
+        }
         // TODO embed reason into retract
         sendJingleMessage("retract", id.with.asBareJid());
         transitionOrThrow(reasonToState(reason));
@@ -2010,7 +2110,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
                 MoreExecutors.directExecutor());
     }
 
-    private void sendSessionInitiate(final RtpContentMap rtpContentMap, final State targetState) {
+    private synchronized void sendSessionInitiate(final RtpContentMap rtpContentMap, final State targetState) {
         if (isTerminated()) {
             Log.w(
                     Config.LOGTAG,
@@ -2018,9 +2118,17 @@ public class JingleRtpConnection extends AbstractJingleConnection
                             + ": preparing session was too slow. already terminated. nothing to do.");
             return;
         }
-        this.transitionOrThrow(targetState);
         final JinglePacket sessionInitiate =
                 rtpContentMap.toJinglePacket(JinglePacket.Action.SESSION_INITIATE, id.sessionId);
+        if (isPendingDevice()) {
+            boolean sent = jingleConnectionManager.sendDeviceOffer(pendingDevice, this, () -> {
+                this.transitionOrThrow(targetState);
+                send(sessionInitiate);
+            });
+            if (!sent) cancelDeviceCall();
+            return;
+        }
+        this.transitionOrThrow(targetState);
         if (mujiRoom != null) {
             sessionInitiate.addMuji(Muji.ofRoom(mujiRoom));
         }
@@ -2073,7 +2181,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     protected void sendSessionTerminate(final Reason reason, final String text) {
         sendSessionTerminate(reason, text, this::writeLogMessage);
-        sendJingleMessageFinish(reason);
+        if (!isPendingDevice()) sendJingleMessageFinish(reason);
     }
 
     private void sendTransportInfo(
@@ -2347,6 +2455,10 @@ public class JingleRtpConnection extends AbstractJingleConnection
     }
 
     public synchronized void endCall() {
+        if (isPendingDevice()) {
+            cancelDeviceCall();
+            return;
+        }
         if (isTerminated()) {
             Log.w(
                     Config.LOGTAG,
@@ -2899,6 +3011,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
     }
 
     private void updateEndUserState() {
+        if (isPendingDevice()) return;
         final RtpEndUserState endUserState = getEndUserState();
         this.updateCallIntegrationState();
         xmppConnectionService.notifyJingleRtpConnectionUpdate(
@@ -2906,6 +3019,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
     }
 
     private void updateOngoingCallNotification() {
+        if (isPendingDevice()) return;
         final State state = this.state;
         final boolean incoming = isResponder() && (state == State.PROPOSED || state == State.SESSION_INITIALIZED);
         if (!incoming && STATES_SHOWING_ONGOING_CALL.contains(state)) {
@@ -2958,6 +3072,11 @@ public class JingleRtpConnection extends AbstractJingleConnection
     protected void finish() {
         if (isTerminated()) {
             this.cancelRingingTimeout();
+            if (isPendingDevice()) {
+                super.finish();
+                jingleConnectionManager.deviceCallEnded(pendingDevice, this);
+                return;
+            }
             this.callIntegration.verifyDisconnected();
             this.webRTCWrapper.verifyClosed();
             this.jingleConnectionManager.setTerminalSessionState(id, getEndUserState(), getMedia());
@@ -2969,7 +3088,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
     }
 
     private void writeLogMessage(final State state) {
-        if (isMuji()) {
+        if (isMuji() || isPendingDevice()) {
             // do not create call log messages / 1:1 chats for conference participants
             return;
         }

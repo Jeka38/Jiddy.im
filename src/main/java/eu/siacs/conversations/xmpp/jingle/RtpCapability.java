@@ -50,6 +50,7 @@ public class RtpCapability {
         final Presences presences = contact.getPresences();
         final ArrayList<String> resources = new ArrayList<>();
         for (final Map.Entry<String, Presence> presence : presences.getPresencesMap().entrySet()) {
+            if (presence.getKey().isEmpty() || presence.getValue().getStatus() == Presence.Status.OFFLINE) continue;
             final Capability capability = check(presence.getValue());
             if (capability == Capability.NONE) {
                 continue;

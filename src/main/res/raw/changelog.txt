@@ -1,6 +1,7 @@
 ### Changelog
 
 #### Version 1.0.21
+* choose “All devices” for a voice or video call. Answering or declining on one device stops the others ringing
 * keep group chat nicknames out of the call device picker
 * use the Conversations call flow for voice and video calls, including direct calls to a specific device. Incoming calls switch audio when answered
 * tap a quote to jump to the original message and briefly highlight it

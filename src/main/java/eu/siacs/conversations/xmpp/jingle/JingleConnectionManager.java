@@ -48,6 +48,7 @@ import java.lang.ref.WeakReference;
 import java.security.SecureRandom;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -67,6 +68,9 @@ public class JingleConnectionManager extends AbstractConnectionManager {
 
     private final Cache<PersistableSessionId, TerminatedRtpSession> terminatedSessions =
             CacheBuilder.newBuilder().expireAfterWrite(24, TimeUnit.HOURS).build();
+    // An accept carbon or a targeted cancellation can beat the original proposal on reconnect.
+    private final Cache<AbstractJingleConnection.Id, Boolean> closedInvitations =
+            CacheBuilder.newBuilder().maximumSize(512).expireAfterWrite(1, TimeUnit.HOURS).build();
 
     public JingleConnectionManager(XmppConnectionService service) {
         super(service);
@@ -228,8 +232,8 @@ public class JingleConnectionManager extends AbstractConnectionManager {
     public boolean isBusy() {
         for (final AbstractJingleConnection connection : this.connections.values()) {
             if (connection instanceof JingleRtpConnection rtpConnection) {
-                if (rtpConnection.isMuji()) {
-                    continue; // Muji conference sessions don't occupy the 1:1 call slot
+                if (rtpConnection.isMuji() || rtpConnection.isPendingDevice()) {
+                    continue; // Muji and per-device fanout legs don't occupy the 1:1 call slot
                 }
                 if (connection.isTerminated() && rtpConnection.getCallIntegration().isDestroyed()) {
                     continue;
@@ -248,7 +252,7 @@ public class JingleConnectionManager extends AbstractConnectionManager {
     public boolean hasJingleRtpConnection(final Account account) {
         for (AbstractJingleConnection connection : this.connections.values()) {
             if (connection instanceof JingleRtpConnection rtpConnection) {
-                if (rtpConnection.isTerminated() || rtpConnection.isMuji()) {
+                if (rtpConnection.isTerminated() || rtpConnection.isMuji() || rtpConnection.isPendingDevice()) {
                     continue;
                 }
                 if (rtpConnection.id.account == account) {
@@ -352,10 +356,12 @@ public class JingleConnectionManager extends AbstractConnectionManager {
             return;
         }
         if ("accept".equals(message.getName())) {
+            if (!from.asBareJid().equals(account.getJid().asBareJid())) return;
+            closedInvitations.put(AbstractJingleConnection.Id.of(account, account.getJid().asBareJid(), sessionId), true);
             for (AbstractJingleConnection connection : connections.values()) {
                 if (connection instanceof JingleRtpConnection rtpConnection) {
                     final AbstractJingleConnection.Id id = connection.getId();
-                    if (id.account == account && id.sessionId.equals(sessionId)) {
+                    if (id.account == account && id.sessionId.equals(sessionId) && rtpConnection.isResponder()) {
                         rtpConnection.deliveryMessage(from, message, serverMsgId, timestamp);
                         return;
                     }
@@ -365,7 +371,8 @@ public class JingleConnectionManager extends AbstractConnectionManager {
         }
         final boolean fromSelf = from.asBareJid().equals(account.getJid().asBareJid());
         // XEP version 0.6.0 sends proceed, reject, ringing to bare jid
-        final boolean addressedDirectly = to != null && to.equals(account.getJid());
+        final boolean addressedDirectly = to != null && (to.equals(account.getJid())
+                || to.equals(account.getJid().asBareJid()));
         final AbstractJingleConnection.Id id;
         if (fromSelf) {
             if (to != null && to.isFullJid()) {
@@ -376,6 +383,9 @@ public class JingleConnectionManager extends AbstractConnectionManager {
         } else {
             id = AbstractJingleConnection.Id.of(account, from, sessionId);
         }
+        if (!fromSelf && "retract".equals(message.getName())) closedInvitations.put(id, true);
+        if ("propose".equals(message.getName()) && (closedInvitations.getIfPresent(id) != null
+                || closedInvitations.getIfPresent(AbstractJingleConnection.Id.of(account, account.getJid().asBareJid(), sessionId)) != null)) return;
         final AbstractJingleConnection existingJingleConnection = connections.get(id);
         if (existingJingleConnection != null) {
             if (existingJingleConnection instanceof JingleRtpConnection) {
@@ -532,8 +542,12 @@ public class JingleConnectionManager extends AbstractConnectionManager {
             synchronized (rtpSessionProposals) {
                 final RtpSessionProposal proposal =
                         getRtpSessionProposal(account, from.asBareJid(), sessionId);
-                if (proposal != null) {
+                if (proposal != null && from.isFullJid()
+                        && (!proposal.multiDevice || proposal.invited.contains(from))) {
+                    Log.d(Config.LOGTAG, "[CALL-ALL] proceed from " + from
+                            + " sid=" + proposal.sessionId);
                     rtpSessionProposals.remove(proposal);
+                    cancelOtherDevices(proposal, from);
                     final JingleRtpConnection rtpConnection =
                             new JingleRtpConnection(
                                     this, id, account.getJid(), proposal.callIntegration);
@@ -565,10 +579,13 @@ public class JingleConnectionManager extends AbstractConnectionManager {
                 }
             }
         } else if (addressedDirectly && "reject".equals(message.getName())) {
-            final RtpSessionProposal proposal =
-                    getRtpSessionProposal(account, from.asBareJid(), sessionId);
             synchronized (rtpSessionProposals) {
+                final RtpSessionProposal proposal = getRtpSessionProposal(account, from.asBareJid(), sessionId);
                 if (proposal != null) {
+                    if (proposal.multiDevice) {
+                        if (proposal.invited.remove(from)) declineDeviceCall(proposal);
+                        return;
+                    }
                     setTerminalSessionState(proposal, RtpEndUserState.DECLINED_OR_BUSY);
                     rtpSessionProposals.remove(proposal);
                     proposal.callIntegration.busy();
@@ -702,7 +719,7 @@ public class JingleConnectionManager extends AbstractConnectionManager {
         for (final Map.Entry<AbstractJingleConnection.Id, AbstractJingleConnection> entry :
                 this.connections.entrySet()) {
             if (entry.getValue() instanceof JingleRtpConnection jingleRtpConnection) {
-                if (jingleRtpConnection.isMuji()) {
+                if (jingleRtpConnection.isMuji() || jingleRtpConnection.isPendingDevice()) {
                     continue;
                 }
                 final AbstractJingleConnection.Id id = entry.getKey();
@@ -751,7 +768,7 @@ public class JingleConnectionManager extends AbstractConnectionManager {
     public boolean fireJingleRtpConnectionStateUpdates() {
         for (final AbstractJingleConnection connection : this.connections.values()) {
             if (connection instanceof JingleRtpConnection jingleRtpConnection) {
-                if (jingleRtpConnection.isTerminated()) {
+                if (jingleRtpConnection.isTerminated() || jingleRtpConnection.isPendingDevice()) {
                     continue;
                 }
                 jingleRtpConnection.fireStateUpdate();
@@ -777,7 +794,9 @@ public class JingleConnectionManager extends AbstractConnectionManager {
     }
 
     private void retractSessionProposal(final RtpSessionProposal rtpSessionProposal) {
-        retractSessionProposal(rtpSessionProposal, true);
+        synchronized (rtpSessionProposals) {
+            retractSessionProposal(rtpSessionProposal, true);
+        }
     }
 
     private void retractSessionProposal(
@@ -788,7 +807,7 @@ public class JingleConnectionManager extends AbstractConnectionManager {
                 account.getJid().asBareJid()
                         + ": retracting rtp session proposal with "
                         + rtpSessionProposal.with);
-        this.rtpSessionProposals.remove(rtpSessionProposal);
+        if (this.rtpSessionProposals.remove(rtpSessionProposal) == null) return;
         rtpSessionProposal.callIntegration.retracted();
         if (refresh) {
             mXmppConnectionService.notifyJingleRtpConnectionUpdate(
@@ -797,15 +816,18 @@ public class JingleConnectionManager extends AbstractConnectionManager {
                     rtpSessionProposal.sessionId,
                     RtpEndUserState.RETRACTED);
         }
-        final MessagePacket messagePacket =
-                mXmppConnectionService.getMessageGenerator().sessionRetract(rtpSessionProposal);
+        if (rtpSessionProposal.multiDevice) {
+            cancelOtherDevices(rtpSessionProposal, null);
+        } else {
+            final MessagePacket messagePacket = mXmppConnectionService.getMessageGenerator().sessionRetract(rtpSessionProposal);
+            mXmppConnectionService.sendMessagePacket(account, messagePacket);
+        }
         writeLogMissedOutgoing(
                 account,
                 rtpSessionProposal.with,
                 rtpSessionProposal.sessionId,
                 null,
                 System.currentTimeMillis());
-        mXmppConnectionService.sendMessagePacket(account, messagePacket);
     }
 
     public JingleRtpConnection initializeRtpSession(
@@ -879,11 +901,157 @@ public class JingleConnectionManager extends AbstractConnectionManager {
             this.rtpSessionProposals.put(proposal, DeviceDiscoveryState.SEARCHING);
             mXmppConnectionService.notifyJingleRtpConnectionUpdate(
                     account, proposal.with, proposal.sessionId, RtpEndUserState.FINDING_DEVICE);
-            final MessagePacket messagePacket =
-                    mXmppConnectionService.getMessageGenerator().sessionProposal(proposal);
-            mXmppConnectionService.sendMessagePacket(account, messagePacket);
+            final Contact contact = account.getRoster().getContact(with);
+            final String[] devices = RtpCapability.filterPresences(contact, Media.audioOnly(media)
+                    ? RtpCapability.Capability.AUDIO : RtpCapability.Capability.VIDEO);
+            // Presence can change between selecting All devices and Telecom placing the call.
+            if (devices.length > 1 || (devices.length == 1 && !RtpCapability.jmiSupport(contact))) {
+                startDeviceCalls(proposal, contact, devices);
+            } else {
+                final MessagePacket messagePacket = mXmppConnectionService.getMessageGenerator().sessionProposal(proposal);
+                mXmppConnectionService.sendMessagePacket(account, messagePacket);
+            }
             return proposal;
         }
+    }
+
+    // The proposal owns the one Telecom call until a device wins. All changes to the target
+    // sets and the winner are serialized by rtpSessionProposals, including local hang-up.
+    private void startDeviceCalls(RtpSessionProposal proposal, Contact contact, String[] devices) {
+        proposal.multiDevice = true;
+        for (String resource : devices) {
+            if (resource.isEmpty()) continue;
+            Jid target = proposal.with.withResource(resource);
+            var presence = contact.getPresences().get(resource);
+            if (presence == null || presence.isFromMuc()) continue;
+            var disco = presence.getServiceDiscoveryResult();
+            if (Config.USE_JINGLE_MESSAGE_INIT && disco != null && disco.getFeatures().contains(Namespace.JINGLE_MESSAGE)) {
+                proposal.invited.add(target);
+            } else {
+                // The session id must match the proposal so that the session-accept of whichever
+                // device answers is routed to its pending connection (and to Telecom by sessionId).
+                var id = AbstractJingleConnection.Id.of(proposal.account, target, proposal.sessionId);
+                var device = new JingleRtpConnection(this, id, proposal);
+                proposal.direct.add(device);
+                connections.put(id, device);
+            }
+        }
+        if (proposal.invited.isEmpty() && proposal.direct.isEmpty()) {
+            proposal.multiDevice = false;
+            mXmppConnectionService.sendMessagePacket(proposal.account,
+                    mXmppConnectionService.getMessageGenerator().sessionProposal(proposal));
+            return;
+        }
+        proposal.timeout = schedule(() -> {
+            synchronized (rtpSessionProposals) {
+                if (!rtpSessionProposals.containsKey(proposal)) return;
+                cancelOtherDevices(proposal, null);
+                finishIfUnanswered(proposal);
+            }
+        }, 45, TimeUnit.SECONDS);
+        Log.d(Config.LOGTAG, "[CALL-ALL] JMI=" + proposal.invited.size()
+                + " direct=" + proposal.direct.size());
+        for (Jid target : proposal.invited) {
+            MessagePacket packet = mXmppConnectionService.getMessageGenerator().sessionProposal(proposal);
+            sendToDevice(proposal, target, packet);
+        }
+        for (var device : proposal.direct) {
+            device.startDeviceCallAsync();
+        }
+        // Devices are already discovered and dialed, even if JMI peers do not send <ringing/>.
+        updateProposedSessionDiscovered(
+                proposal.account, proposal.with, proposal.sessionId, DeviceDiscoveryState.DISCOVERED);
+    }
+
+    private void sendToDevice(RtpSessionProposal proposal, Jid target, MessagePacket packet) {
+        packet.setTo(target);
+        // Per-resource invitations are live only; don't replay each copy from the archive.
+        packet.removeChild(packet.findChild("store", "urn:xmpp:hints"));
+        packet.addChild("no-store", "urn:xmpp:hints");
+        // A carbon of a per-device retract must never reach the device that answered.
+        packet.addChild("private", Namespace.CARBONS);
+        packet.addChild("no-copy", "urn:xmpp:hints");
+        Log.d(Config.LOGTAG, "[CALL-ALL] send " + packet.getName() + " to " + target
+                + " sid=" + proposal.sessionId);
+        mXmppConnectionService.sendMessagePacket(proposal.account, packet);
+    }
+
+    private void cancelOtherDevices(RtpSessionProposal proposal, @Nullable Jid winner) {
+        if (!proposal.multiDevice) return;
+        Log.d(Config.LOGTAG, "[CALL-ALL] cancel others sid=" + proposal.sessionId
+                + " winner=" + winner);
+        if (proposal.timeout != null) proposal.timeout.cancel(false);
+        proposal.releaseResources();
+        for (Jid target : proposal.invited) {
+            if (target.equals(winner)) continue;
+            MessagePacket packet = mXmppConnectionService.getMessageGenerator().sessionRetract(proposal);
+            if (winner != null) packet.findChild("retract", Namespace.JINGLE_MESSAGE)
+                    .addChild("reason", Namespace.JINGLE).addChild("success");
+            sendToDevice(proposal, target, packet);
+        }
+        proposal.invited.clear();
+        for (var device : proposal.direct) {
+            if (!device.getId().with.equals(winner)) {
+                // Do not acquire another session's monitor while holding the proposal lock.
+                device.cancelDeviceCallAsync(winner != null);
+            }
+        }
+        proposal.direct.clear();
+    }
+
+    boolean sendDeviceOffer(RtpSessionProposal proposal, JingleRtpConnection device, Runnable send) {
+        synchronized (rtpSessionProposals) {
+            if (!proposal.direct.contains(device)) return false;
+            send.run();
+            return true;
+        }
+    }
+
+    boolean claimDeviceCall(RtpSessionProposal proposal, JingleRtpConnection device) {
+        synchronized (rtpSessionProposals) {
+            if (!proposal.direct.contains(device) || rtpSessionProposals.remove(proposal) == null) {
+                Log.d(Config.LOGTAG, "[CALL-ALL] claim failed for " + device.getId().with
+                        + " sid=" + proposal.sessionId);
+                return false;
+            }
+            Log.d(Config.LOGTAG, "[CALL-ALL] claimed by " + device.getId().with
+                    + " sid=" + proposal.sessionId);
+            device.activateDeviceCall();
+            proposal.callIntegration.setCallback(device);
+            cancelOtherDevices(proposal, device.getId().with);
+            return true;
+        }
+    }
+
+    void deviceCallDeclined(RtpSessionProposal proposal, JingleRtpConnection device) {
+        synchronized (rtpSessionProposals) {
+            if (proposal.direct.remove(device)) declineDeviceCall(proposal);
+        }
+    }
+
+    // Only an explicit rejection ends the whole call. A failed transport affects one device.
+    private void declineDeviceCall(RtpSessionProposal proposal) {
+        if (!rtpSessionProposals.containsKey(proposal)) return;
+        cancelOtherDevices(proposal, null);
+        finishIfUnanswered(proposal);
+    }
+
+    void deviceCallEnded(RtpSessionProposal proposal, JingleRtpConnection device) {
+        synchronized (rtpSessionProposals) {
+            if (proposal.direct.remove(device)) finishIfUnanswered(proposal);
+        }
+    }
+
+    private void finishIfUnanswered(RtpSessionProposal proposal) {
+        if (!proposal.direct.isEmpty() || !proposal.invited.isEmpty() || rtpSessionProposals.remove(proposal) == null) return;
+        Log.d(Config.LOGTAG, "[CALL-ALL] unanswered sid=" + proposal.sessionId);
+        if (proposal.timeout != null) proposal.timeout.cancel(false);
+        proposal.releaseResources();
+        setTerminalSessionState(proposal, RtpEndUserState.DECLINED_OR_BUSY);
+        proposal.callIntegration.busy();
+        writeLogMissedOutgoing(proposal.account, proposal.with, proposal.sessionId, null, System.currentTimeMillis());
+        mXmppConnectionService.notifyJingleRtpConnectionUpdate(proposal.account, proposal.with,
+                proposal.sessionId, RtpEndUserState.DECLINED_OR_BUSY);
     }
 
     public void sendJingleMessageFinish(
@@ -1027,7 +1195,7 @@ public class JingleConnectionManager extends AbstractConnectionManager {
             for (final Map.Entry<RtpSessionProposal, DeviceDiscoveryState> entry :
                     this.rtpSessionProposals.entrySet()) {
                 final RtpSessionProposal proposal = entry.getKey();
-                if (entry.getValue() == DeviceDiscoveryState.SEARCHING
+                if (!proposal.multiDevice && entry.getValue() == DeviceDiscoveryState.SEARCHING
                         && proposal.account == account) {
                     Log.d(
                             Config.LOGTAG,
@@ -1056,6 +1224,10 @@ public class JingleConnectionManager extends AbstractConnectionManager {
                                 + sessionId
                                 + " target="
                                 + target);
+                return;
+            }
+            if (sessionProposal.multiDevice && target == DeviceDiscoveryState.FAILED) {
+                if (sessionProposal.invited.remove(from)) finishIfUnanswered(sessionProposal);
                 return;
             }
             if (currentState == DeviceDiscoveryState.DISCOVERED) {
@@ -1118,6 +1290,14 @@ public class JingleConnectionManager extends AbstractConnectionManager {
     }
 
     public void endRtpSession(final String sessionId) {
+        synchronized (rtpSessionProposals) {
+            for (RtpSessionProposal proposal : rtpSessionProposals.keySet()) {
+                if (proposal.sessionId.equals(sessionId)) {
+                    retractSessionProposal(proposal, true);
+                    return;
+                }
+            }
+        }
         for (final AbstractJingleConnection connection : this.connections.values()) {
             if (connection.getId().sessionId.equals(sessionId)) {
                 if (connection instanceof JingleRtpConnection) {
@@ -1225,6 +1405,27 @@ public class JingleConnectionManager extends AbstractConnectionManager {
         public final Set<Media> media;
         private final Account account;
         private final CallIntegration callIntegration;
+        private boolean multiDevice;
+        private final Set<Jid> invited = new HashSet<>();
+        private final Set<JingleRtpConnection> direct = new HashSet<>();
+        private ScheduledFuture<?> timeout;
+        private WebRTCResources resources;
+        private boolean closed;
+
+        synchronized boolean setupDevice(WebRTCWrapper wrapper, XmppConnectionService service)
+                throws WebRTCWrapper.InitializationException {
+            if (closed) return false;
+            if (resources == null) resources = WebRTCResources.create(service.getApplicationContext());
+            wrapper.setupShared(service, resources);
+            return true;
+        }
+
+        private synchronized void releaseResources() {
+            if (closed) return;
+            closed = true;
+            if (resources != null) resources.release();
+            resources = null;
+        }
 
         private RtpSessionProposal(
                 Account account,

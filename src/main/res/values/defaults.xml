@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="type_pc" translatable="false">Computer</string>
-    <string name="type_phone" translatable="false">Mobile phone</string>
-    <string name="type_tablet" translatable="false">Tablet</string>
-    <string name="type_web" translatable="false">Web browser</string>
-    <string name="type_console" translatable="false">Console</string>
-
     <bool name="portrait_only">true</bool>
     <bool name="enter_is_send">false</bool>
     <bool name="dnd_on_silent_mode">false</bool>

@@ -102,6 +102,12 @@
     <string name="clear_histor_msg">Are you sure you want to delete all messages within this conversation?\n\n<b>Warning:</b> This will not delete copies of those messages that are stored on other devices or servers.</string>
     <string name="also_end_conversation">End this conversation afterwards</string>
     <string name="choose_presence">Choose device</string>
+    <string name="call_all_devices">All devices</string>
+    <string name="type_pc">Computer</string>
+    <string name="type_phone">Mobile phone</string>
+    <string name="type_tablet">Tablet</string>
+    <string name="type_web">Web browser</string>
+    <string name="type_console">Console</string>
     <string name="send_unencrypted_message">Write message…</string>
     <string name="send_message_to_x">Send message to %s</string>
     <string name="send_omemo_message">Write message…</string>

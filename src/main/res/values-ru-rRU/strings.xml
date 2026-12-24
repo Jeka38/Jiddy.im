@@ -169,6 +169,12 @@
     <string name="choose_file">Выбрать файл</string>
     <string name="choose_participants">Выберите участников</string>
     <string name="choose_presence">Выбрать устройство</string>
+    <string name="call_all_devices">Все устройства</string>
+    <string name="type_pc">Компьютер</string>
+    <string name="type_phone">Мобильный телефон</string>
+    <string name="type_tablet">Планшет</string>
+    <string name="type_web">Веб-браузер</string>
+    <string name="type_console">Консоль</string>
     <string name="choose_quick_action">Выберите быстрое действие</string>
     <string name="choose_your_server">Выберите jabber-сервер</string>
     <string name="clear_conversation_history">Очистить историю переписки</string>

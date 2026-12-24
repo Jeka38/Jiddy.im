@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import eu.siacs.conversations.R;
+import eu.siacs.conversations.Config;
 import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Presences;
@@ -53,7 +54,7 @@ public class PresenceSelector {
     public static void showPresenceSelectionDialog(Activity activity, final Conversation conversation, final OnPresenceSelected listener) {
         final Contact contact = conversation.getContact();
         final String[] resourceArray = contact.getPresences().toResourceArray();
-        showPresenceSelectionDialog(activity, contact, resourceArray, fullJid -> {
+        showPresenceSelectionDialog(activity, contact, resourceArray, false, fullJid -> {
             conversation.setNextCounterpart(fullJid);
             listener.onPresenceSelected();
         });
@@ -61,16 +62,18 @@ public class PresenceSelector {
 
     public static void selectFullJidForDirectRtpConnection(final Activity activity, final Contact contact, final RtpCapability.Capability required, final OnFullJidSelected onFullJidSelected) {
         final String[] resources = RtpCapability.filterPresences(contact, required);
-        if (resources.length == 0) {
+        if (resources.length < 2 && Config.USE_JINGLE_MESSAGE_INIT && RtpCapability.jmiSupport(contact)) {
+            onFullJidSelected.onFullJidSelected(contact.getJid().asBareJid());
+        } else if (resources.length == 0) {
             Toast.makeText(activity,R.string.rtp_state_contact_offline,Toast.LENGTH_LONG).show();
         } else if (resources.length == 1) {
             onFullJidSelected.onFullJidSelected(contact.getJid().withResource(resources[0]));
         } else {
-            showPresenceSelectionDialog(activity, contact, resources, onFullJidSelected);
+            showPresenceSelectionDialog(activity, contact, resources, true, onFullJidSelected);
         }
     }
 
-    private static void showPresenceSelectionDialog(final Activity activity, final Contact contact, final String[] resourceArray, final OnFullJidSelected onFullJidSelected) {
+    private static void showPresenceSelectionDialog(final Activity activity, final Contact contact, final String[] resourceArray, final boolean call, final OnFullJidSelected onFullJidSelected) {
         final Presences presences = contact.getPresences();
         final AlertDialog.Builder builder = new AlertDialog.Builder(activity);
         builder.setTitle(activity.getString(R.string.choose_presence));
@@ -103,14 +106,23 @@ public class PresenceSelector {
                 readableIdentities[i] = resource;
             }
         }
-        builder.setSingleChoiceItems(readableIdentities,
-                selectedResource.get(),
+        final String[] choices;
+        if (call) {
+            choices = new String[resourceArray.length + 1];
+            choices[0] = activity.getString(R.string.call_all_devices);
+            System.arraycopy(readableIdentities, 0, choices, 1, readableIdentities.length);
+            selectedResource.set(0);
+        } else {
+            choices = readableIdentities;
+        }
+        builder.setSingleChoiceItems(choices, selectedResource.get(),
                 (dialog, which) -> selectedResource.set(which));
         builder.setNegativeButton(R.string.cancel, null);
         builder.setPositiveButton(
                 R.string.ok,
                 (dialog, which) -> onFullJidSelected.onFullJidSelected(
-                        getNextCounterpart(contact, resourceArray[selectedResource.get()])
+                        call && selectedResource.get() == 0 ? contact.getJid().asBareJid()
+                                : getNextCounterpart(contact, resourceArray[selectedResource.get() - (call ? 1 : 0)])
                 )
         );
         builder.create().show();
