@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
+import eu.siacs.conversations.entities.MarkupSpan;
 import eu.siacs.conversations.ui.util.QuoteHelper;
 
 public class EditMessage extends AppCompatEditText {
@@ -134,7 +135,9 @@ public class EditMessage extends AppCompatEditText {
         if (position > 0 && editable.charAt(position - 1) != '\n') {
             editable.insert(position++, "\n");
         }
-        editable.insert(position, text);
+        var quote = new android.text.SpannableStringBuilder(text);
+        MarkupSpan.quote(quote);
+        editable.insert(position, quote);
         position += text.length();
         editable.insert(position++, "\n");
         if (position < editable.length() && editable.charAt(position) != '\n') {

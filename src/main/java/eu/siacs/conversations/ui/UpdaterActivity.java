@@ -14,11 +14,14 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationManagerCompat;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 import eu.siacs.conversations.Config;
@@ -27,6 +30,7 @@ import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.services.NotificationService;
 import eu.siacs.conversations.services.UpdateService;
+import eu.siacs.conversations.utils.UIHelper;
 import eu.siacs.conversations.utils.WakeLockHelper;
 import me.drakeet.support.toast.ToastCompat;
 import okhttp3.Call;
@@ -112,20 +116,110 @@ public class UpdaterActivity extends XmppActivity {
     private void confirmAndDownload() {
         final AlertDialog.Builder builder = new AlertDialog.Builder(this);
         final String sizeText = size > 0
-                ? eu.siacs.conversations.utils.UIHelper.filesizeToString(size)
-                : getString(R.string.ok);
-        builder.setTitle(R.string.update_service);
-        builder.setMessage(getString(R.string.update_available, version, sizeText));
-        builder.setPositiveButton(R.string.update, (dialog, which) -> startDownload());
-        if (changelog != null && !changelog.trim().isEmpty()) {
-            builder.setNeutralButton(R.string.changelog, (dialog, which) -> showChangelog());
+                ? UIHelper.filesizeToString(size)
+                : getString(R.string.unknown);
+        final StringBuilder message = new StringBuilder(
+                getString(R.string.update_available, version, sizeText));
+        final String brief = briefChangelog(changelogForVersion(version));
+        if (brief != null) {
+            message.append("\n\n").append(getString(R.string.changelog)).append("\n").append(brief);
         }
+        builder.setTitle(R.string.update_service);
+        builder.setMessage(message.toString());
+        builder.setPositiveButton(R.string.update, (dialog, which) -> startDownload());
         // Dismissing the offer counts as "not now": the stamp is pushed forward so the next check is a
         // full day away, and the notification is cleared. Choosing "Напомнить позже" is not the same
         // as being asked again on the next service restart.
         builder.setNegativeButton(R.string.cancel, (dialog, which) -> postpone());
         builder.setOnCancelListener(dialog -> postpone());
         builder.create().show();
+    }
+
+    @Nullable
+    private String changelogForVersion(@Nullable final String version) {
+        // Prefer the bundled changelog: Android resolves raw/raw-ru by locale.
+        final String fromResource = readBundledChangelog(version);
+        if (fromResource != null) {
+            return fromResource;
+        }
+        // Fallback to the release body from GitHub (not locale-specific).
+        return changelog;
+    }
+
+    @Nullable
+    private String readBundledChangelog(@Nullable final String version) {
+        if (version == null || version.trim().isEmpty()) {
+            return null;
+        }
+        final String needle = version.trim();
+        try (InputStream is = getResources().openRawResource(R.raw.changelog);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            final StringBuilder section = new StringBuilder();
+            boolean inSection = false;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                final String trimmed = line.trim();
+                if (trimmed.startsWith("#### ")) {
+                    if (inSection) {
+                        break;
+                    }
+                    if (matchesVersionHeader(trimmed, needle)) {
+                        inSection = true;
+                    }
+                    continue;
+                }
+                if (inSection) {
+                    section.append(line).append('\n');
+                }
+            }
+            final String result = section.toString().trim();
+            return result.isEmpty() ? null : result;
+        } catch (final Exception e) {
+            Log.d(Config.LOGTAG, "could not read bundled changelog: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static boolean matchesVersionHeader(final String header, final String version) {
+        // Headers look like "#### Version 1.0.20" or "#### Версия 1.0.20".
+        final String lower = header.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.startsWith("#### version ") && !lower.startsWith("#### версия ")) {
+            return false;
+        }
+        final int lastSpace = header.lastIndexOf(' ');
+        return lastSpace >= 0 && version.equals(header.substring(lastSpace + 1).trim());
+    }
+
+    @Nullable
+    private static String briefChangelog(@Nullable final String changelog) {
+        if (changelog == null) {
+            return null;
+        }
+        final String trimmed = changelog.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        final String[] lines = trimmed.split("\\r?\\n");
+        final StringBuilder out = new StringBuilder();
+        int count = 0;
+        for (final String line : lines) {
+            final String value = line.trim();
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (count >= 8 || out.length() + value.length() > 500) {
+                if (out.length() > 0) {
+                    out.append('\n').append('…');
+                }
+                return out.toString();
+            }
+            if (out.length() > 0) {
+                out.append('\n');
+            }
+            out.append(value);
+            count++;
+        }
+        return out.length() == 0 ? null : out.toString();
     }
 
     /** Pushes the next check a full interval away and clears the notification. */
@@ -140,13 +234,7 @@ public class UpdaterActivity extends XmppActivity {
         finish();
     }
 
-    private void showChangelog() {
-        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle(R.string.changelog);
-        builder.setMessage(changelog);
-        builder.setPositiveButton(R.string.ok, null);
-        builder.create().show();
-    }
+
 
     private void startDownload() {
         if (downloadUrl == null) {
@@ -216,6 +304,12 @@ public class UpdaterActivity extends XmppActivity {
         progressDialog.setCancelable(false);
         progressDialog.setCanceledOnTouchOutside(false);
         progressDialog.setMax(100);
+        // The right side shows downloaded / total; the percent is noise next to real sizes.
+        progressDialog.setProgressPercentFormat(null);
+        if (size > 0) {
+            progressDialog.setProgressNumberFormat(
+                    UIHelper.filesizeToString(0) + " / " + UIHelper.filesizeToString(size));
+        }
         progressDialog.show();
         downloadTask = new DownloadTask();
         downloadTask.execute(downloadUrl);
@@ -250,7 +344,7 @@ public class UpdaterActivity extends XmppActivity {
     }
 
     /** Streams the APK into the private directory, then opens the installer. */
-    private final class DownloadTask extends AsyncTask<String, Integer, String> {
+    private final class DownloadTask extends AsyncTask<String, Long, String> {
 
         private PowerManager.WakeLock wakeLock;
 
@@ -269,10 +363,20 @@ public class UpdaterActivity extends XmppActivity {
         }
 
         @Override
-        protected void onProgressUpdate(Integer... progress) {
-            if (progressDialog != null) {
-                progressDialog.setIndeterminate(false);
-                progressDialog.setProgress(progress[0]);
+        protected void onProgressUpdate(Long... values) {
+            if (progressDialog == null) {
+                return;
+            }
+            final long written = values[0];
+            final long total = values.length > 1 ? values[1] : 0;
+            progressDialog.setIndeterminate(total <= 0);
+            if (total > 0) {
+                progressDialog.setMax(1000);
+                progressDialog.setProgress((int) Math.min(1000, (written * 1000 / total)));
+                progressDialog.setProgressNumberFormat(
+                        UIHelper.filesizeToString(written) + " / " + UIHelper.filesizeToString(total));
+            } else {
+                progressDialog.setProgressNumberFormat(UIHelper.filesizeToString(written));
             }
         }
 
@@ -309,7 +413,9 @@ public class UpdaterActivity extends XmppActivity {
                     if (body == null) {
                         return "empty body";
                     }
-                    final long total = body.contentLength();
+                    final long contentLength = body.contentLength();
+                    final long total = contentLength > 0 ? contentLength : size;
+                    publishProgress(0L, total);
                     input = body.byteStream();
                     output = new FileOutputStream(updateFile());
                     final byte[] buffer = new byte[8192];
@@ -321,9 +427,7 @@ public class UpdaterActivity extends XmppActivity {
                         }
                         output.write(buffer, 0, read);
                         written += read;
-                        if (total > 0) {
-                            publishProgress((int) (written * 100 / total));
-                        }
+                        publishProgress(written, total);
                     }
                     // A truncated transfer must not be offered to the installer.
                     if (size > 0 && written != size) {

@@ -145,7 +145,7 @@ public class MessageUtils {
     }
 
     /**
-     * Builds an XEP-0393 quotation: every line starts with {@code > } (existing quote markers gain
+     * Builds a plain-text fallback for a block quote: each line starts with {@code > } (existing markers gain
      * one level, so a quote-in-quote is preserved), and the first line carries the original sender
      * plus the original date/time.
      */
@@ -219,6 +219,11 @@ public class MessageUtils {
 
     public static String filterLtrRtl(String body) {
         return LTR_RTL.matcher(body).replaceFirst(EMPTY_STRING);
+    }
+
+    public static void filterLtrRtl(android.text.SpannableStringBuilder body) {
+        var match = LTR_RTL.matcher(body);
+        if (match.find()) body.delete(match.start(), match.end());
     }
 
     public static boolean unInitiatedButKnownSize(Message message) {

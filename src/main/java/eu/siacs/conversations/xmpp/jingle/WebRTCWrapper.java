@@ -130,9 +130,7 @@ public class WebRTCWrapper {
                 @Override
                 public void onIceConnectionChange(
                         PeerConnection.IceConnectionState iceConnectionState) {
-                    Log.d(
-                            EXTENDED_LOGGING_TAG,
-                            "onIceConnectionChange(" + iceConnectionState + ")");
+                    Log.d(Config.LOGTAG, "onIceConnectionChange(" + iceConnectionState + ")");
                 }
 
                 @Override
@@ -843,7 +841,10 @@ public class WebRTCWrapper {
     }
 
     void addIceCandidate(IceCandidate iceCandidate) {
-        requirePeerConnection().addIceCandidate(iceCandidate);
+        if (!requirePeerConnection().addIceCandidate(iceCandidate)) {
+            Log.w(Config.LOGTAG, "WebRTC rejected remote ICE candidate for media index "
+                    + iceCandidate.sdpMLineIndex);
+        }
     }
 
     PeerConnection.PeerConnectionState getState() {
@@ -872,6 +873,32 @@ public class WebRTCWrapper {
 
     Optional<VideoTrack> getRemoteVideoTrack() {
         return Optional.fromNullable(this.remoteVideoTrack);
+    }
+
+    // Sample while checks are still running: WebRTC discards pairs when ICE fails.
+    synchronized void logPendingIceChecks() {
+        final var pc = peerConnection;
+        if (pc == null || pc.connectionState() != PeerConnection.PeerConnectionState.CONNECTING) return;
+        pc.getStats(report -> {
+            final var stats = report.getStatsMap();
+            int pairs = 0;
+            for (final var stat : stats.values()) {
+                if (!"candidate-pair".equals(stat.getType())) continue;
+                pairs++;
+                final var fields = stat.getMembers();
+                final var local = stats.get(fields.get("localCandidateId"));
+                final var remote = stats.get(fields.get("remoteCandidateId"));
+                // Only types and STUN counters, never addresses or credentials.
+                Log.d(Config.LOGTAG, "ICE check "
+                        + (local == null ? "?" : local.getMembers().get("candidateType")) + " -> "
+                        + (remote == null ? "?" : remote.getMembers().get("candidateType"))
+                        + " state=" + fields.get("state") + " sent=" + fields.get("requestsSent")
+                        + " replies=" + fields.get("responsesReceived")
+                        + " incoming=" + fields.get("requestsReceived")
+                        + " answered=" + fields.get("responsesSent"));
+            }
+            Log.d(Config.LOGTAG, "ICE check pairs=" + pairs);
+        });
     }
 
     public interface AudioLevelCallback {

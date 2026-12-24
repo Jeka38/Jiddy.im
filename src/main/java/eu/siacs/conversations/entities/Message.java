@@ -70,7 +70,6 @@ import eu.siacs.conversations.utils.Patterns;
 import eu.siacs.conversations.utils.UIHelper;
 import eu.siacs.conversations.utils.XmppUri;
 import eu.siacs.conversations.xmpp.markup.MessageMarkup;
-import eu.siacs.conversations.xmpp.styling.MessageStyling;
 import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.services.NotificationService;
 import eu.siacs.conversations.services.XmppConnectionService;
@@ -517,9 +516,15 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     }
 
     public Message reply(final boolean showDate) {
-        // The whole quotation, including its sender/date header, is body text formatted per XEP-0393.
-        final String fullMessage = MessageUtils.quote(this, showDate) + "\n\n";
-        return new Message(conversation, fullMessage, ENCRYPTION_NONE);
+        Message reply = new Message(conversation, "", ENCRYPTION_NONE);
+        reply.setBody(quotedPrefix(this, showDate, "\n\n"));
+        return reply;
+    }
+
+    private static SpannableStringBuilder quotedPrefix(Message original, boolean showDate, String separator) {
+        SpannableStringBuilder prefix = new SpannableStringBuilder(MessageUtils.quote(original, showDate));
+        MarkupSpan.quote(prefix);
+        return prefix.append(separator);
     }
 
     public Message reply() {
@@ -528,33 +533,36 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
 
     public void clearReplyReact() {
+        setInReplyTo(null);
         this.payloads.remove(getReactions());
         this.payloads.remove(getReply());
         clearFallbacks("urn:xmpp:reply:0", "urn:xmpp:reactions:0");
     }
 
     public void updateReplyTo(final boolean showDate, final Message replyTo, Spanned body) {
+        if (body == null) body = getEditableBody(true);
         clearReplyReact();
-
-        if (body == null) body = new SpannableStringBuilder(getBody(true));
-        setBody(MessageUtils.quote(replyTo, showDate) + "\n");
-
-        final String replyId = replyTo.replyId();
-        if (replyId == null) return;
-
-        addPayload(
-                new Element("reply", "urn:xmpp:reply:0")
-                        .setAttribute("to", replyTo.getCounterpart())
-                        .setAttribute("id", replyId)
-        );
-        final Element fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", "urn:xmpp:reply:0");
-        fallback.addChild("body", "urn:xmpp:fallback:0")
-                .setAttribute("start", "0")
-                .setAttribute("end", "" + this.body.codePointCount(0, this.body.length()));
-        addPayload(fallback);
-
-        appendBody(body);
+        final SpannableStringBuilder prefix = quotedPrefix(replyTo, showDate, "\n\n");
+        final int length = Character.codePointCount(prefix, 0, prefix.length());
+        setBody(prefix.append(body));
+        String id = replyTo.replyId();
+        if (id == null) id = replyTo.getRemoteMsgId();
+        if (id == null && replyTo.getStatus() > STATUS_RECEIVED) id = replyTo.getUuid();
+        if (id != null && !id.isEmpty()) {
+            Jid sender = replyTo.getCounterpart();
+            if (conversation.getMode() == Conversation.MODE_SINGLE && replyTo.getStatus() > STATUS_RECEIVED
+                    && conversation.getAccount() != null) sender = conversation.getAccount().getJid().asBareJid();
+            addPayload(new Element("reply", "urn:xmpp:reply:0").setAttribute("to", sender).setAttribute("id", id));
+            final Element fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", "urn:xmpp:reply:0");
+            fallback.addChild("body", "urn:xmpp:fallback:0").setAttribute("start", "0").setAttribute("end", length);
+            addPayload(fallback);
+        }
         setInReplyTo(replyTo);
+    }
+
+    public boolean matchesReplyId(String id) {
+        return id != null && !id.isEmpty() && (id.equals(getUuid()) || id.equals(remoteMsgId)
+                || id.equals(serverMsgId) || remoteMsgIdMatchInEdit(id) || Edit.wasPreviouslyEditedServerMsgId(edits, id));
     }
 
     public void updateReplyTo(final Message replyTo, Spanned body) {
@@ -581,7 +589,7 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
     public void updateReaction(final Message reactTo, final Set<String> emojis) {
         final String targetId = reactTo.reactionId();
-        setBodyPreserveXHTML(String.join("", emojis));
+        setBody(String.join("", emojis));
         final Element fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", Namespace.REACTIONS);
         fallback.addChild("body", "urn:xmpp:fallback:0");
         addPayload(fallback);
@@ -684,6 +692,10 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     }
 
     public static String toPlainText(Spanned span) {
+        return plainEditorText(span).toString();
+    }
+
+    private static SpannableStringBuilder plainEditorText(Spanned span) {
         SpannableStringBuilder builder = new SpannableStringBuilder(span);
         ImageSpan[] spans = builder.getSpans(0, builder.length(), ImageSpan.class);
         for (ImageSpan s : spans) {
@@ -695,108 +707,31 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
                 builder.delete(start, end);
             }
         }
-        return builder.toString().replace("\uFFFC", "");
+        for (int i = builder.length() - 1; i >= 0; i--) {
+            if (builder.charAt(i) == '\uFFFC') builder.delete(i, i + 1);
+        }
+        return builder;
     }
 
     public synchronized void setBody(Spanned span) {
-        final String source = span == null ? null : toPlainText(span);
-        applySource(source);
+        final SpannableStringBuilder text = span == null ? null : plainEditorText(span);
+        setBody(text == null ? null : text.toString());
+        final List<MessageMarkup.Mark> marks = text == null ? java.util.Collections.emptyList() : MarkupSpan.collect(text);
+        replaceMarkup(marks.isEmpty() ? null : MessageMarkup.build(marks));
     }
 
-    /**
-     * Stores the outgoing body and the XEP-0394 {@code <markup/>} describing its styling.
-     *
-     * <p>Only the {@code ```} fence lines of an authored code block are removed from the body: they
-     * are editor syntax, not content, since a preformatted block is conveyed by {@code <markup/>}
-     * alone ({@code Message.getRawBody()} is what goes on the wire). Every other styling directive
-     * ({@code _}, {@code *}, {@code ~}, {@code `} and {@code >}) is kept <em>as typed</em>, so a
-     * message like {@code _ver Eugene_K} arrives as exactly that text — we do not silently delete
-     * characters the user wrote, and a client that does not style still reads the same string.
-     */
-    private synchronized void applySource(@Nullable final String source) {
-        if (source == null) {
-            setBodyPreserveXHTML(null);
-            setMarkup(null);
-            return;
-        }
-        final List<Object> parsed = MessageStyling.parse(source);
-
-        // only the ``` fence lines of an authored code block are dropped from the body
-        final boolean[] dropped = new boolean[source.length()];
-        for (final Object item : parsed) {
-            if (item instanceof MessageStyling.Block) {
-                final MessageStyling.Block block = (MessageStyling.Block) item;
-                if (block.preformatted) {
-                    // both ``` fence lines go, newlines included, so no blank lines are left behind
-                    for (int i = block.start; i < block.contentStart; i++) {
-                        drop(dropped, i);
-                    }
-                    for (int i = block.contentEnd; i < block.end; i++) {
-                        drop(dropped, i);
-                    }
-                }
-            }
-        }
-
-        // build the clean body and a source -> clean index map for the markup offsets
-        final int[] map = new int[source.length() + 1];
-        final StringBuilder clean = new StringBuilder(source.length());
-        for (int i = 0; i < source.length(); i++) {
-            map[i] = clean.length();
-            if (!dropped[i]) {
-                clean.append(source.charAt(i));
-            }
-        }
-        map[source.length()] = clean.length();
-        setBodyPreserveXHTML(clean.toString());
-
-        final List<MessageMarkup.Mark> marks = new ArrayList<>();
-        for (final Object item : parsed) {
-            if (item instanceof MessageStyling.Block) {
-                final MessageStyling.Block block = (MessageStyling.Block) item;
-                if (block.preformatted) {
-                    addMark(marks, MessageMarkup.Type.CODE_BLOCK, map,
-                            block.contentStart, block.contentEnd, block.language);
-                } else {
-                    addMark(marks, MessageMarkup.Type.QUOTE, map, block.start, block.end, null);
-                }
-            }
-        }
-        setMarkup(marks);
+    public synchronized void replaceMarkup(@Nullable Element markup) {
+        payloads.remove(getMarkup());
+        addPayload(markup);
     }
 
-    private static void drop(@NonNull final boolean[] dropped, final int index) {
-        if (index >= 0 && index < dropped.length) {
-            dropped[index] = true;
-        }
+    public boolean hasSameMarkup(Spanned editor) {
+        var marks = MarkupSpan.collect(editor);
+        if (marks.isEmpty()) return getMarkup() == null;
+        if (getMarkup() == null) return false;
+        var original = MarkupSpan.collect(getEditableBody(true));
+        return MessageMarkup.build(marks).toString().equals(MessageMarkup.build(original).toString());
     }
-
-    private static void addMark(
-            @NonNull final List<MessageMarkup.Mark> marks,
-            @NonNull final MessageMarkup.Type type,
-            @NonNull final int[] map,
-            final int start,
-            final int end,
-            @Nullable final String argument) {
-        final int from = map[Math.max(0, Math.min(start, map.length - 1))];
-        final int to = map[Math.max(0, Math.min(end, map.length - 1))];
-        if (to > from) {
-            marks.add(new MessageMarkup.Mark(type, from, to, argument));
-        }
-    }
-
-    /** Replaces the {@code <markup/>} payload; a null or empty list clears it. */
-    private synchronized void setMarkup(@Nullable final List<MessageMarkup.Mark> marks) {
-        final Element old = getMarkup();
-        if (old != null) {
-            this.payloads.remove(old);
-        }
-        if (marks == null || marks.isEmpty()) {
-            return;
-        }
-        addPayload(MessageMarkup.build(marks));
-    }
-
 
     public List<Element> getFallbacks(String... includeFor) {
         List<Element> fallbacks = new ArrayList<>();
@@ -820,21 +755,23 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     }
 
     public synchronized void setBody(String body) {
+        if (!java.util.Objects.equals(this.body, body)) payloads.remove(getMarkup());
         setBodyPreserveXHTML(body);
         this.payloads.remove(getHtml(true));
     }
 
     public synchronized void appendBody(Spanned append) {
-        final String existing = this.body;
-        final String combined = (existing == null ? "" : existing) + append.toString();
-        applySource(combined);
+        SpannableStringBuilder combined = new SpannableStringBuilder(body == null ? "" : body);
+        MarkupSpan.apply(combined, MessageMarkup.parse(getMarkup()), true);
+        setBody(combined.append(append));
     }
 
     public String getQuoteableBody() {
         if (this.body == null) return null;
 
-        StringBuilder body = bodyMinusFallbacks("http://jabber.org/protocol/address").first;
-        return body.toString();
+        SpannableStringBuilder text = new SpannableStringBuilder(body);
+        removeFallbacks(text, "http://jabber.org/protocol/address");
+        return text.toString();
     }
 
     public String getRawBody() {
@@ -948,27 +885,27 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         }
     }
 
-    private Pair<StringBuilder, Boolean> bodyMinusFallbacks(String... fallbackNames) {
-        StringBuilder body = new StringBuilder(this.body == null ? "" : this.body);
-
+    private boolean removeFallbacks(SpannableStringBuilder body, String... fallbackNames) {
         List<Element> fallbacks = getFallbacks(fallbackNames);
         List<Pair<Integer, Integer>> spans = new ArrayList<>();
         for (Element fallback : fallbacks) {
             for (Element span : fallback.getChildren()) {
-                if (!span.getName().equals("body") && !span.getNamespace().equals("urn:xmpp:fallback:0")) continue;
-                if (span.getAttribute("start") == null || span.getAttribute("end") == null) return new Pair<>(new StringBuilder(""), true);
+                if (!span.getName().equals("body") || (span.getNamespace() != null && !"urn:xmpp:fallback:0".equals(span.getNamespace()))) continue;
+                if (span.getAttribute("start") == null || span.getAttribute("end") == null) { body.clear(); return true; }
                 spans.add(new Pair(parseInt(span.getAttribute("start")), parseInt(span.getAttribute("end"))));
             }
         }
-        // Do them in reverse order so that span deletions don't affect the indexes of other spans
         spans.sort((x, y) -> y.first.compareTo(x.first));
-        try {
-            for (Pair<Integer, Integer> span : spans) {
-                body.delete(body.offsetByCodePoints(0, span.first.intValue()), body.offsetByCodePoints(0, span.second.intValue()));
-            }
-        } catch (final IndexOutOfBoundsException e) { spans.clear(); }
-
-        return new Pair<>(body, !spans.isEmpty());
+        if (spans.isEmpty()) return false;
+        int limit = Character.codePointCount(body, 0, body.length());
+        boolean removed = false;
+        for (Pair<Integer, Integer> span : spans) {
+            if (span.first < 0 || span.first >= span.second || span.second > limit) continue;
+            body.delete(Character.offsetByCodePoints(body, 0, span.first), Character.offsetByCodePoints(body, 0, span.second));
+            limit = span.first;
+            removed = true;
+        }
+        return removed;
     }
 
     public String getBody() {
@@ -977,24 +914,27 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
     public String getBody(final boolean removeQuoteFallbacks) {
         if (body == null) return "";
+        SpannableStringBuilder text = new SpannableStringBuilder(body);
+        visibleBody(removeQuoteFallbacks, text);
+        return text.toString();
+    }
 
+    private void visibleBody(boolean removeQuoteFallbacks, SpannableStringBuilder text) {
         List<String> fallbacksToRemove = new ArrayList<>();
         fallbacksToRemove.add("http://jabber.org/protocol/address");
         if (getOob() != null || isGeoUri()) fallbacksToRemove.add(Namespace.OOB);
         if (isFileOrImage()) fallbacksToRemove.add("urn:xmpp:sims:1");
         if (removeQuoteFallbacks) fallbacksToRemove.add("urn:xmpp:reply:0");
-        Pair<StringBuilder, Boolean> result = bodyMinusFallbacks(fallbacksToRemove.toArray(new String[0]));
-        StringBuilder body = result.first;
-
-        final String aesgcm = MessageUtils.aesgcmDownloadable(body.toString());
-        if (!result.second && aesgcm != null) {
-            return body.toString().replace(aesgcm, "");
-        } else if (!result.second && getOob() != null) {
-            return body.toString().replace(getOob().toString(), "");
-        } else if (!result.second && isGeoUri()) {
-            return "";
-        } else {
-            return body.toString();
+        if (removeFallbacks(text, fallbacksToRemove.toArray(new String[0]))) return;
+        String url = MessageUtils.aesgcmDownloadable(text.toString());
+        if (url == null && getOob() != null) url = getOob().toString();
+        if (url != null && !url.isEmpty()) {
+            String source = text.toString();
+            for (int i = source.lastIndexOf(url); i >= 0; i = source.lastIndexOf(url, i - url.length())) {
+                text.delete(i, i + url.length());
+            }
+        } else if (isGeoUri()) {
+            text.clear();
         }
     }
 
@@ -1457,45 +1397,8 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     public static class MergeSeparator {
     }
 
-    /**
-     * The body as a plain, unformatted string. Messages are shown as bare text: neither XHTML-IM
-     * formatting nor inline images from other clients are rendered any more.
-     */
-    /**
-     * True when the sender asked for message styling (XEP-0393) not to be applied, by attaching an
-     * empty {@code <unstyled xmlns='urn:xmpp:styling:0'/>} to the message.
-     */
-    public boolean isUnstyled() {
-        if (this.payloads == null) {
-            return false;
-        }
-        for (final Element el : this.payloads) {
-            if ("unstyled".equals(el.getName()) && MessageStyling.NAMESPACE.equals(el.getNamespace())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Renders XEP-0393 message styling over the plain body: the inline directives ({@code _x_},
-     * {@code *x*}, {@code ~x~}, {@code `x`}) stay in the text and are styled like the text they apply
-     * to, preformatted blocks get a monospace panel and quotations a bar. The {@code /me} and
-     * {@code /my} commands are expanded first, so their styling is part of the same pass. Honours the
-     * sender's {@code <unstyled/>} opt-out.
-     */
-    private void renderStyling(@NonNull final SpannableStringBuilder body) {
-        for (final Object span : body.getSpans(0, body.length(), Object.class)) {
-            if ((body.getSpanFlags(span) & StylingSpan.STYLING_FLAG) != 0) {
-                body.removeSpan(span);
-            }
-        }
-        if (isUnstyled()) {
-            return;
-        }
-        // A peer may paste a listing as plain text instead of fencing it, often with a line of prose
-        // around it: only the code lines are drawn as a card, the prose stays ordinary text. A body
-        // that carries its own fence is left to the normal path below (the fence spans everything).
+    /** Local code detection applies only to plain messages with no explicit markup. */
+    private static void renderPlainCode(SpannableStringBuilder body) {
         final String plainBody = body.toString();
         if (!plainBody.contains("```")) {
             // Prose and code can share a line ("вап private void f() {"). The card is drawn by a
@@ -1522,54 +1425,9 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
                             new CodeBlockSpan(CodeLanguage.detect(code)),
                             range.start,
                             range.end,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | StylingSpan.STYLING_FLAG);
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
             }
-        }
-        // The fence lines themselves (` ``` ` and ` ```lang `) are directives, not content: they are
-        // dropped from the rendered body after the spans are placed, so a received message that still
-        // carries them does not show stray backticks and a language name next to the code card.
-        final java.util.List<int[]> fences = new java.util.ArrayList<>();
-        for (final Object item : MessageStyling.parse(body)) {
-            if (item instanceof MessageStyling.Span) {
-                final MessageStyling.Span span = (MessageStyling.Span) item;
-                body.setSpan(
-                        StylingSpan.forDirective(span.style),
-                        span.start,
-                        span.end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | StylingSpan.STYLING_FLAG);
-            } else if (item instanceof MessageStyling.Block) {
-                final MessageStyling.Block block = (MessageStyling.Block) item;
-                final int end = Math.max(block.start, block.end);
-                if (block.preformatted) {
-                    body.setSpan(
-                            new CodeBlockSpan(block.language),
-                            block.contentStart,
-                            Math.max(block.contentStart, block.contentEnd),
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | StylingSpan.STYLING_FLAG);
-                    addFence(fences, block.start, block.contentStart);
-                    addFence(fences, block.contentEnd, block.end);
-                } else {
-                    body.setSpan(
-                            new StylingSpan.Quote(block.depth),
-                            block.start,
-                            end,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | StylingSpan.STYLING_FLAG);
-                }
-            }
-        }
-        // Delete from the end so the earlier ranges keep their offsets.
-        for (int i = fences.size() - 1; i >= 0; i--) {
-            final int[] range = fences.get(i);
-            body.delete(range[0], range[1]);
-        }
-    }
-
-    /** Records a fence-line range; empty ranges (a missing fence) are ignored. */
-    private static void addFence(
-            @NonNull final java.util.List<int[]> fences, final int start, final int end) {
-        if (end > start) {
-            fences.add(new int[]{start, end});
         }
     }
 
@@ -1587,55 +1445,12 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         return null;
     }
 
-    /**
-     * Draws the XEP-0394 markup of this message over its plain body. Ranges arrive in Unicode code
-     * points and are converted to the spannable's UTF-16 indices; anything that no longer fits the
-     * body is skipped instead of being applied to the wrong characters.
-     */
-    private void renderMarkup(@NonNull final SpannableStringBuilder body) {
-        final java.util.List<eu.siacs.conversations.xmpp.markup.MessageMarkup.Mark> marks =
-                eu.siacs.conversations.xmpp.markup.MessageMarkup.parse(getMarkup());
-        if (marks.isEmpty()) {
-            return;
-        }
-        // drop a previous render (message edits redraw the same view)
-        for (final Object span : body.getSpans(0, body.length(), Object.class)) {
-            if ((body.getSpanFlags(span) & MarkupSpan.MARKUP_FLAG) != 0) {
-                body.removeSpan(span);
-            }
-        }
-        for (final eu.siacs.conversations.xmpp.markup.MessageMarkup.Mark mark : marks) {
-            final Object span = MarkupSpan.forMark(mark);
-            if (span == null) {
-                continue;
-            }
-            final int start = codePointToCharIndex(body, mark.start);
-            final int end = codePointToCharIndex(body, mark.end);
-            if (start < 0 || end <= start || end > body.length()) {
-                continue;
-            }
-            body.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | MarkupSpan.MARKUP_FLAG);
-        }
-    }
-
-    /** Offset of a code point index inside a UTF-16 string, or -1 when it is past the end. */
-    private static int codePointToCharIndex(@NonNull final CharSequence text, final int codePointIndex) {
-        if (codePointIndex < 0) {
-            return -1;
-        }
-        int codePoints = 0;
-        for (int i = 0; i < text.length(); i++) {
-            if (codePoints == codePointIndex) {
-                return i;
-            }
-            codePoints++;
-            if (Character.isHighSurrogate(text.charAt(i))
-                    && i + 1 < text.length()
-                    && Character.isLowSurrogate(text.charAt(i + 1))) {
-                i++;
-            }
-        }
-        return codePoints == codePointIndex ? text.length() : -1;
+    public SpannableStringBuilder getEditableBody(boolean removeQuoteFallbacks) {
+        if (body == null) return new SpannableStringBuilder();
+        SpannableStringBuilder text = new SpannableStringBuilder(body);
+        MarkupSpan.apply(text, MessageMarkup.parse(getMarkup()), true);
+        visibleBody(removeQuoteFallbacks, text);
+        return text;
     }
 
     public SpannableStringBuilder getSpannableBody(GetThumbnailForCid thumbnailer, Drawable fallbackImg) {
@@ -1644,13 +1459,49 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
             // The adapters substitute the localized placeholder (with the retraction time) instead.
             return new SpannableStringBuilder("");
         }
-        final String plain = MessageUtils.filterLtrRtl(getBody(getInReplyTo() != null)).trim();
-        final SpannableStringBuilder spannableBody = new SpannableStringBuilder(plain);
+        // Keep the original quoted text and its nesting when the sender provided a marked prefix.
+        final Element markup = getMarkup();
+        final List<MessageMarkup.Mark> parsed = MessageMarkup.parse(markup);
+        // XEP-0461 can arrive before its parent during archive catch-up. Make its fallback
+        // tappable even when no XEP-0394 block was supplied by the other client.
+        if (getReply() != null && getInReplyTo() == null && body != null
+                && parsed.stream().noneMatch(mark -> mark.type == MessageMarkup.Type.QUOTE)) {
+            for (Element fallback : getFallbacks("urn:xmpp:reply:0")) {
+                Element range = fallback.findChild("body");
+                if (range == null || !"0".equals(range.getAttribute("start"))) continue;
+                int end = parseInt(range.getAttribute("end"));
+                if (end > 0 && end <= body.codePointCount(0, body.length())) {
+                    parsed.add(new MessageMarkup.Mark(MessageMarkup.Type.QUOTE, 0, end, null));
+                    break;
+                }
+            }
+        }
+        final boolean markedQuote = parsed.stream()
+                .anyMatch(mark -> mark.type == MessageMarkup.Type.QUOTE && mark.start == 0);
+        final boolean renderParent = getInReplyTo() != null && !markedQuote && getModerated() == null;
+        final SpannableStringBuilder spannableBody;
+        if (markup == null && parsed.isEmpty()) {
+            spannableBody = new SpannableStringBuilder(MessageUtils.filterLtrRtl(getBody(renderParent)).trim());
+            renderPlainCode(spannableBody);
+        } else {
+            final String visible = MessageUtils.filterLtrRtl(getBody(renderParent));
+            if (visible.equals(body)) {
+                spannableBody = new SpannableStringBuilder(visible);
+                MarkupSpan.apply(spannableBody, parsed, false);
+            } else {
+                // Android tracks the ranges while fallback and bidi text is deleted.
+                spannableBody = getEditableBody(renderParent);
+                MessageUtils.filterLtrRtl(spannableBody);
+                final List<MessageMarkup.Mark> marks = MarkupSpan.collect(spannableBody);
+                for (MarkupSpan.Editor span : spannableBody.getSpans(0, spannableBody.length(), MarkupSpan.Editor.class)) {
+                    spannableBody.removeSpan(span);
+                }
+                MarkupSpan.apply(spannableBody, marks, false);
+            }
+        }
         spannableBody.setSpan(PLAIN_TEXT_SPAN, 0, spannableBody.length(), 0);
-        renderMarkup(spannableBody);
-        renderStyling(spannableBody);
 
-        if (getInReplyTo() != null && getModerated() == null) {
+        if (renderParent) {
             final Message inReplyTo = getInReplyTo();
             final SpannableStringBuilder quote =
                     new SpannableStringBuilder(inReplyTo.getSpannableBody(null, null));

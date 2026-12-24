@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 /**
  * Recognises code inside a plain message body and guesses its language.
  *
- * <p>The client authors a code block as a {@code ```} fence (or XEP-0394 {@code <bcode/>}), but a
+ * <p>The client authors a code block as XEP-0394 {@code <bcode/>}, but a
  * peer may simply paste a listing as text — often with a line of prose around it. {@link
  * #codeRanges} therefore returns the <em>line ranges</em> that look like code, so only those lines
  * are drawn as a code card and the prose next to them stays ordinary text.

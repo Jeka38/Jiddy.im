@@ -3,10 +3,15 @@ package eu.siacs.conversations.xmpp.markup;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.TreeMap;
 
 import eu.siacs.conversations.xml.Element;
+import eu.siacs.conversations.xml.LocalizedContent;
 import eu.siacs.conversations.xml.Namespace;
 
 /**
@@ -25,12 +30,21 @@ public final class MessageMarkup {
 
     public enum Type {
         EMPHASIS,
+        STRONG,
         CODE,
         DELETED,
         CODE_BLOCK,
         LIST_ITEM,
         LIST_ITEM_ORDERED,
-        QUOTE
+        QUOTE;
+
+        public boolean inline() {
+            return this == EMPHASIS || this == STRONG || this == CODE || this == DELETED;
+        }
+
+        public boolean list() {
+            return this == LIST_ITEM || this == LIST_ITEM_ORDERED;
+        }
     }
 
     /** One markup element reduced to its type, a code point range and an optional argument. */
@@ -49,9 +63,29 @@ public final class MessageMarkup {
             this.argument = argument;
         }
 
-        @NonNull
-        public Mark withRange(final int start, final int end) {
-            return new Mark(type, start, end, argument);
+    }
+
+    /** Maps exact Unicode boundaries in either direction. A split surrogate pair is invalid. */
+    public static final class Offsets {
+        private final int[] chars;
+        private final int count;
+
+        public Offsets(CharSequence text) {
+            chars = new int[text.length() + 1];
+            int points = 0;
+            for (int i = 0; i < text.length();) {
+                i += Character.charCount(Character.codePointAt(text, i));
+                chars[++points] = i;
+            }
+            count = points;
+        }
+
+        public int toChars(int point) {
+            return point < 0 || point > count ? -1 : chars[point];
+        }
+
+        public int toPoints(int index) {
+            return java.util.Arrays.binarySearch(chars, 0, count + 1, index);
         }
     }
 
@@ -60,14 +94,31 @@ public final class MessageMarkup {
 
     // ------------------------------------------------------------------ reading
 
+    public static Element forBody(Element packet, @Nullable LocalizedContent body) {
+        if (body == null) return null;
+        for (Element element : packet.getChildren()) {
+            if (!"markup".equals(element.getName()) || !Namespace.MARKUP.equals(element.getNamespace())) continue;
+            String language = element.getAttribute("xml:lang");
+            if (language == null) language = packet.getAttribute("xml:lang");
+            if (language == null) language = LocalizedContent.STREAM_LANGUAGE;
+            if (language.equalsIgnoreCase(body.language)) return element;
+        }
+        return null;
+    }
+
+    private static boolean knownNamespace(Element element) {
+        return element.getNamespace() == null || Namespace.MARKUP.equals(element.getNamespace());
+    }
+
     /** Parses a {@code <markup/>}; returns an empty list for {@code null} or nothing recognised. */
     @NonNull
     public static List<Mark> parse(@Nullable final Element markup) {
         final List<Mark> marks = new ArrayList<>();
-        if (markup == null) {
+        if (markup == null || !knownNamespace(markup) || !"markup".equals(markup.getName())) {
             return marks;
         }
         for (final Element child : markup.getChildren()) {
+            if (!knownNamespace(child)) continue;
             switch (child.getName()) {
                 case "span":
                     parseSpan(child, marks);
@@ -104,6 +155,7 @@ public final class MessageMarkup {
             return;
         }
         for (final Element child : span.getChildren()) {
+            if (!knownNamespace(child)) continue;
             final Type type = spanType(child.getName());
             if (type != null) {
                 marks.add(new Mark(type, range[0], range[1], null));
@@ -116,17 +168,16 @@ public final class MessageMarkup {
         if (range == null) {
             return;
         }
-        final boolean ordered = "true".equals(list.getAttribute("ordered"));
+        final boolean ordered = "true".equals(list.getAttribute("ordered")) || "1".equals(list.getAttribute("ordered"));
         final Type type = ordered ? Type.LIST_ITEM_ORDERED : Type.LIST_ITEM;
         final List<Integer> starts = new ArrayList<>();
         for (final Element child : list.getChildren()) {
-            if (!"li".equals(child.getName())) {
+            if (!knownNamespace(child) || !"li".equals(child.getName())) {
                 continue;
             }
             final int start = intAttribute(child, "start", -1);
-            if (start >= 0) {
-                starts.add(start);
-            }
+            if (start >= range[1] || (starts.isEmpty() ? start != range[0] : start <= starts.get(starts.size() - 1))) return;
+            starts.add(start);
         }
         for (int i = 0; i < starts.size(); i++) {
             final int start = starts.get(i);
@@ -140,6 +191,8 @@ public final class MessageMarkup {
         switch (name) {
             case "emphasis":
                 return Type.EMPHASIS;
+            case "strong":
+                return Type.STRONG;
             case "code":
                 return Type.CODE;
             case "deleted":
@@ -153,7 +206,7 @@ public final class MessageMarkup {
     private static int[] range(final Element element) {
         final int start = intAttribute(element, "start", -1);
         final int end = intAttribute(element, "end", -1);
-        if (start < 0 || end < start) {
+        if (start < 0 || end <= start) {
             return null;
         }
         return new int[] {start, end};
@@ -182,47 +235,72 @@ public final class MessageMarkup {
 
     // ------------------------------------------------------------------ writing
 
-    /**
-     * Builds a {@code <markup/>} from marks whose offsets are already in code points. Only the
-     * elements this client authors are written; a code block is folded into a single {@code <bcode/>}.
-     */
+    /** Split overlapping editor selections into disjoint spans, including at block boundaries. */
     @NonNull
     public static Element build(@NonNull final List<Mark> marks) {
         final Element markup = new Element("markup", Namespace.MARKUP);
-        for (final Mark mark : marks) {
-            switch (mark.type) {
-                case CODE_BLOCK: {
-                    final Element element = markup.addChild("bcode");
-                    element.setAttribute("start", mark.start);
-                    element.setAttribute("end", mark.end);
-                    if (mark.argument != null) {
-                        element.setAttribute("language", mark.argument);
-                    }
-                    break;
-                }
-                case QUOTE: {
-                    final Element element = markup.addChild("bquote");
-                    element.setAttribute("start", mark.start);
-                    element.setAttribute("end", mark.end);
-                    break;
-                }
-                case LIST_ITEM:
-                case LIST_ITEM_ORDERED: {
-                    final Element element = markup.addChild("list");
-                    element.setAttribute("start", mark.start);
-                    element.setAttribute("end", mark.end);
-                    element.setAttribute("ordered", mark.type == Type.LIST_ITEM_ORDERED ? "true" : "false");
-                    element.addChild("li").setAttribute("start", mark.start);
-                    break;
-                }
-                default: {
-                    final Element element = markup.addChild("span");
-                    element.setAttribute("start", mark.start);
-                    element.setAttribute("end", mark.end);
-                    element.addChild(elementName(mark.type));
-                    break;
+        final TreeMap<Integer, EnumMap<Type, Integer>> events = new TreeMap<>();
+        final List<Mark> blocks = new ArrayList<>();
+        for (Mark mark : marks) {
+            if (mark.start < 0 || mark.end <= mark.start) continue;
+            var start = events.computeIfAbsent(mark.start, k -> new EnumMap<>(Type.class));
+            var end = events.computeIfAbsent(mark.end, k -> new EnumMap<>(Type.class));
+            if (mark.type.inline()) {
+                start.merge(mark.type, 1, Integer::sum);
+                end.merge(mark.type, -1, Integer::sum);
+            } else {
+                blocks.add(mark);
+            }
+        }
+        // Group adjacent items before mixing lists with quotes/code nested inside them.
+        blocks.sort(Comparator.comparing((Mark m) -> m.type).thenComparingInt(m -> m.start));
+        final List<Element> elements = new ArrayList<>();
+        for (int i = 0; i < blocks.size(); i++) {
+            Mark mark = blocks.get(i);
+            int last = i;
+            if (mark.type.list()) {
+                while (last + 1 < blocks.size()) {
+                    Mark next = blocks.get(last + 1);
+                    if (next.type != mark.type || next.start != blocks.get(last).end || "1".equals(next.argument)) break;
+                    last++;
                 }
             }
+            int end = blocks.get(last).end;
+            Element block = new Element(mark.type.list() ? "list" : mark.type == Type.QUOTE ? "bquote" : "bcode");
+            elements.add(block);
+            block.setAttribute("start", mark.start);
+            block.setAttribute("end", end);
+            if (mark.type.list()) {
+                block.setAttribute("ordered", Boolean.toString(mark.type == Type.LIST_ITEM_ORDERED));
+                for (int j = i; j <= last; j++) block.addChild("li").setAttribute("start", blocks.get(j).start);
+                i = last;
+            } else if (mark.type == Type.CODE_BLOCK && mark.argument != null) {
+                block.setAttribute("language", mark.argument);
+            }
+        }
+        elements.sort(Comparator.comparingInt((Element el) -> intAttribute(el, "start", 0))
+                .thenComparingInt(el -> -intAttribute(el, "end", 0)));
+        final ArrayDeque<Integer> ends = new ArrayDeque<>();
+        for (Element element : elements) {
+            int start = intAttribute(element, "start", 0), end = intAttribute(element, "end", 0);
+            while (!ends.isEmpty() && ends.peek() <= start) ends.pop();
+            if (!ends.isEmpty() && end > ends.peek()) continue;
+            ends.push(end);
+            markup.addChild(element);
+        }
+        final EnumMap<Type, Integer> active = new EnumMap<>(Type.class);
+        int previous = 0;
+        for (var event : events.entrySet()) {
+            if (!active.isEmpty()) {
+                Element span = markup.addChild("span");
+                span.setAttribute("start", previous);
+                span.setAttribute("end", event.getKey());
+                for (Type type : active.keySet()) span.addChild(elementName(type));
+            }
+            event.getValue().forEach((type, count) -> {
+                if (active.merge(type, count, Integer::sum) == 0) active.remove(type);
+            });
+            previous = event.getKey();
         }
         return markup;
     }
@@ -231,6 +309,8 @@ public final class MessageMarkup {
         switch (type) {
             case EMPHASIS:
                 return "emphasis";
+            case STRONG:
+                return "strong";
             case CODE:
                 return "code";
             case DELETED:

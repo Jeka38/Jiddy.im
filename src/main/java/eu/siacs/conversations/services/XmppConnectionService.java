@@ -8183,7 +8183,8 @@ public class XmppConnectionService extends Service {
      * <p>The check runs at most once per {@link Config#UPDATE_CHECK_TIMER}: the daily alarm and the
      * "run on startup" call both consult the same stamp, which is also refreshed when the user
      * dismisses the update offer. That keeps the service restarts from hitting GitHub (60
-     * unauthenticated requests an hour) and makes a declined update stay declined for a day.
+     * unauthenticated requests an hour) and makes a declined update stay declined for a day. A
+     * manual re-enable bypasses the stamp so the user can ask for a check right now.
      *
      * @param trigger what asked for the check ({@code "alarm"}, {@code "startup"}, {@code "enabled"})
      */
@@ -8191,7 +8192,8 @@ public class XmppConnectionService extends Service {
         if (!getBooleanPreference(SettingsActivity.CHECK_FOR_UPDATES, R.bool.check_for_updates)) {
             return;
         }
-        if (!UpdateService.isCheckDue(this)) {
+        final boolean force = "enabled".equals(trigger);
+        if (!force && !UpdateService.isCheckDue(this)) {
             Log.d(Config.LOGTAG, "skipping the update check (" + trigger + "), the last one was recent");
             return;
         }

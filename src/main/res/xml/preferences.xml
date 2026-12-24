@@ -560,6 +560,10 @@
             android:key="check_for_updates"
             android:summary="@string/pref_check_for_updates_summary"
             android:title="@string/pref_check_for_updates" />
+        <Preference
+            android:dependency="check_for_updates"
+            android:key="check_for_updates_now"
+            android:title="@string/pref_check_for_updates_now" />
         <SwitchPreference
             android:defaultValue="@bool/show_links_inside"
             android:key="show_links_inside"

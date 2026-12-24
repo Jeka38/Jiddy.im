@@ -184,6 +184,7 @@ import eu.siacs.conversations.entities.Conversational;
 import eu.siacs.conversations.entities.DownloadableFile;
 import eu.siacs.conversations.entities.Edit;
 import eu.siacs.conversations.entities.Message;
+import eu.siacs.conversations.entities.MarkupSpan;
 import eu.siacs.conversations.entities.MucOptions;
 import eu.siacs.conversations.entities.MucOptions.User;
 import eu.siacs.conversations.entities.Note;
@@ -194,7 +195,6 @@ import eu.siacs.conversations.entities.TransferablePlaceholder;
 import eu.siacs.conversations.http.HttpDownloadConnection;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.services.AttachFileToConversationRunnable;
-import eu.siacs.conversations.services.CallIntegrationConnectionService;
 import eu.siacs.conversations.services.MessageArchiveService;
 import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.adapter.CommandAdapter;
@@ -240,9 +240,9 @@ import eu.siacs.conversations.utils.UIHelper;
 import eu.siacs.conversations.xml.Element;
 import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.xmpp.Jid;
+import eu.siacs.conversations.xmpp.markup.MessageMarkup;
 import eu.siacs.conversations.xmpp.XmppConnection;
 import eu.siacs.conversations.xmpp.chatstate.ChatState;
-import eu.siacs.conversations.xmpp.jingle.AbstractJingleConnection;
 import eu.siacs.conversations.xmpp.jingle.JingleConnectionManager;
 import eu.siacs.conversations.xmpp.jingle.JingleFileTransferConnection;
 import eu.siacs.conversations.xmpp.jingle.Media;
@@ -428,15 +428,20 @@ public class ConversationFragment extends XmppFragment
     }
 
     private void insertQuote() {
-        int pos = 0;
-        if (this.binding.textinput.getSelectionStart() == this.binding.textinput.getSelectionEnd()) {
-            pos = this.binding.textinput.getSelectionStart();
+        final Editable text = binding.textinput.getEditableText();
+        int start = Math.max(0, Math.min(binding.textinput.getSelectionStart(), binding.textinput.getSelectionEnd()));
+        int end = Math.max(start, Math.max(binding.textinput.getSelectionStart(), binding.textinput.getSelectionEnd()));
+        final boolean empty = start == end;
+        if (empty) {
+            if (start > 0 && text.charAt(start - 1) != '\n') text.insert(start++, "\n");
+            text.insert(start, "> ");
+            end = start + 2;
+            text.insert(end, "\n");
+            binding.textinput.setSelection(end);
         }
-        if (pos == 0) {
-            Objects.requireNonNull(binding.textinput.getText()).insert(0, QuoteHelper.QUOTE_CHAR + " ");
-        } else {
-            Objects.requireNonNull(binding.textinput.getText()).insert(pos, System.getProperty("line.separator") + QuoteHelper.QUOTE_CHAR + " ");
-        }
+        text.setSpan(new MarkupSpan.Editor(MessageMarkup.Type.QUOTE, null), start, end,
+                empty ? Spannable.SPAN_EXCLUSIVE_INCLUSIVE : Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        updateSendButton();
     }
 
     private final OnScrollListener mOnScrollListener = new OnScrollListener() {
@@ -1475,8 +1480,8 @@ public class ConversationFragment extends XmppFragment
                 if (attachmentCount == 0 && Emoticons.isEmoji(body.toString().replaceAll("\\s", ""))) {
                     message = conversation.getReplyTo().react(body.toString().replaceAll("\\s", ""));
                 } else {
-                    message = conversation.getReplyTo().reply(activity.showDateInQuotes());
-                    message.appendBody(body);
+                    message = new Message(conversation, "", conversation.getNextEncryption());
+                    message.updateReplyTo(activity.showDateInQuotes(), conversation.getReplyTo(), body);
                 }
                 message.setEncryption(conversation.getNextEncryption());
                 if (attachmentCount > 0) {
@@ -1489,6 +1494,7 @@ public class ConversationFragment extends XmppFragment
                 }
             } else {
                 message = new Message(conversation, body.toString(), conversation.getNextEncryption());
+                message.setBody(hasSubject && body.length() == 0 ? null : body);
                 // Обрабатываем отправку вложений вместе с текстом/цитатой
                 if (attachmentCount > 0) {
                     conversation.setCaption(message);
@@ -1496,7 +1502,6 @@ public class ConversationFragment extends XmppFragment
                     binding.textinput.setText(""); // Очищаем поле ввода
                     return;
                 }
-                message.setBody(hasSubject && body.length() == 0 ? null : body);
                 if (message.bodyIsOnlyEmojis()) {
                     SpannableStringBuilder spannable = message.getSpannableBody(null, null);
                     ImageSpan[] imageSpans = spannable.getSpans(0, spannable.length(), ImageSpan.class);
@@ -2034,7 +2039,9 @@ public class ConversationFragment extends XmppFragment
 
         registerForContextMenu(binding.textSendButton);
 
-        this.binding.textinput.setCustomInsertionActionModeCallback(new EditMessageActionModeCallback(this.binding.textinput));
+        var formatting = new EditMessageActionModeCallback(binding.textinput, this::updateSendButton);
+        binding.textinput.setCustomInsertionActionModeCallback(formatting);
+        binding.textinput.setCustomSelectionActionModeCallback(formatting);
 
         messageListAdapter.setOnMessageBoxSwiped(message -> {
             quoteMessage(message, null);
@@ -2258,6 +2265,7 @@ public class ConversationFragment extends XmppFragment
 
     @Override
     public void onDestroyView() {
+        if (messageHighlight != null) messageHighlight.cancel();
         super.onDestroyView();
         Log.d(Config.LOGTAG, "ConversationFragment.onDestroyView()");
         if (activity != null &&
@@ -2377,7 +2385,7 @@ public class ConversationFragment extends XmppFragment
             return;
         }
 
-        // Preview the exact XEP-0393 body that will be sent, including the sender/date header.
+        // Preview the quoted body, including the sender/date header.
         SpannableStringBuilder body = new SpannableStringBuilder(
                 MessageUtils.quote(message, activity.showDateInQuotes()));
         if ((message.isFileOrImage() || message.isOOb()) && binding.imageReplyPreview != null) {
@@ -2393,6 +2401,8 @@ public class ConversationFragment extends XmppFragment
         }
         messageListAdapter.handleTextQuotes(binding.contextPreviewText, body, activity.isDarkTheme());
         binding.contextPreviewText.setText(body);
+        binding.contextPreview.setOnClickListener(v -> jumpTo(message));
+        binding.contextPreviewText.setOnClickListener(v -> jumpTo(message));
         binding.contextPreview.setVisibility(View.VISIBLE);
     }
     @Override
@@ -3113,13 +3123,9 @@ public class ConversationFragment extends XmppFragment
                 BlockContactDialog.show((XmppActivity) mXmppActivity, conversation);
             }
         } else if (itemId == R.id.action_audio_call) {
-            if (mXmppActivity instanceof XmppActivity) {
-                CallManager.checkPermissionAndTriggerAudioCall((XmppActivity) mXmppActivity, conversation);
-            }
+            checkPermissionAndTriggerAudioCall();
         } else if (itemId == R.id.action_video_call) {
-            if (mXmppActivity instanceof XmppActivity) {
-                CallManager.checkPermissionAndTriggerVideoCall((XmppActivity) mXmppActivity, conversation);
-            }
+            checkPermissionAndTriggerVideoCall();
         } else if (itemId == R.id.action_ongoing_call) {
             if (mXmppActivity instanceof XmppActivity) {
                 CallManager.returnToOngoingCall((XmppActivity) mXmppActivity, conversation);
@@ -3362,25 +3368,7 @@ public class ConversationFragment extends XmppFragment
 
 
     private void returnToOngoingCall() {
-        final Optional<OngoingRtpSession> ongoingRtpSession = activity.xmppConnectionService.getJingleConnectionManager().getOngoingRtpConnection(conversation.getContact());
-        if (ongoingRtpSession.isPresent()) {
-            final OngoingRtpSession id = ongoingRtpSession.get();
-            final Intent intent = new Intent(activity, RtpSessionActivity.class);
-            intent.putExtra(RtpSessionActivity.EXTRA_ACCOUNT, id.getAccount().getJid().asBareJid().toEscapedString());
-            intent.putExtra(RtpSessionActivity.EXTRA_WITH, id.getWith().toEscapedString());
-            if (id instanceof AbstractJingleConnection) {
-                intent.setAction(Intent.ACTION_VIEW);
-                intent.putExtra(RtpSessionActivity.EXTRA_SESSION_ID, id.getSessionId());
-                startActivity(intent);
-            } else if (id instanceof JingleConnectionManager.RtpSessionProposal proposal) {
-                if (proposal.media.contains(Media.VIDEO)) {
-                    intent.setAction(RtpSessionActivity.ACTION_MAKE_VIDEO_CALL);
-                } else {
-                    intent.setAction(RtpSessionActivity.ACTION_MAKE_VOICE_CALL);
-                }
-                startActivity(intent);
-            }
-        }
+        CallManager.returnToOngoingCall(activity, conversation);
     }
 
 //    private void refreshFeatureDiscovery() {
@@ -3428,16 +3416,7 @@ public class ConversationFragment extends XmppFragment
             Toast.makeText(activity, R.string.no_i2p_calls, Toast.LENGTH_SHORT).show();
             return;
         }
-        final List<String> permissions;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            permissions =
-                    Arrays.asList(
-                            Manifest.permission.RECORD_AUDIO,
-                            Manifest.permission.BLUETOOTH_CONNECT);
-        } else {
-            permissions = Collections.singletonList(Manifest.permission.RECORD_AUDIO);
-        }
-        if (hasPermissions(REQUEST_START_AUDIO_CALL, permissions)) {
+        if (hasPermissions(REQUEST_START_AUDIO_CALL, PermissionUtils.rtpPermissions(false))) {
             triggerRtpSession(RtpSessionActivity.ACTION_MAKE_VOICE_CALL);
         }
     }
@@ -3451,43 +3430,13 @@ public class ConversationFragment extends XmppFragment
             Toast.makeText(activity, R.string.no_i2p_calls, Toast.LENGTH_SHORT).show();
             return;
         }
-        if (hasPermissions(REQUEST_START_VIDEO_CALL, Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)) {
+        if (hasPermissions(REQUEST_START_VIDEO_CALL, PermissionUtils.rtpPermissions(true))) {
             triggerRtpSession(RtpSessionActivity.ACTION_MAKE_VIDEO_CALL);
         }
     }
 
     private void triggerRtpSession(final String action) {
-        if (activity.xmppConnectionService.getJingleConnectionManager().isBusy()) {
-            Toast.makeText(getActivity(), R.string.only_one_call_at_a_time, Toast.LENGTH_LONG)
-                    .show();
-            return;
-        }
-        final Account account = conversation.getAccount();
-        if (account.setOption(Account.OPTION_SOFT_DISABLED, false)) {
-            activity.xmppConnectionService.updateAccount(account);
-        }
-        final Contact contact = conversation.getContact();
-        if (Config.USE_JINGLE_MESSAGE_INIT && RtpCapability.jmiSupport(contact)) {
-            triggerRtpSession(contact.getAccount(), contact.getJid().asBareJid(), action);
-        } else {
-            final RtpCapability.Capability capability;
-            if (action.equals(RtpSessionActivity.ACTION_MAKE_VIDEO_CALL)) {
-                capability = RtpCapability.Capability.VIDEO;
-            } else {
-                capability = RtpCapability.Capability.AUDIO;
-            }
-            PresenceSelector.selectFullJidForDirectRtpConnection(
-                    activity,
-                    contact,
-                    capability,
-                    fullJid -> {
-                        triggerRtpSession(contact.getAccount(), fullJid, action);
-                    });
-        }
-    }
-
-    private void triggerRtpSession(final Account account, final Jid with, final String action) {
-        CallIntegrationConnectionService.placeCall(activity.xmppConnectionService, account,with,RtpSessionActivity.actionToMedia(action));
+        if (activity != null) CallManager.triggerRtpSession(action, activity, conversation);
     }
 
     private void handleAttachmentSelection(MenuItem item) {
@@ -3679,7 +3628,7 @@ public class ConversationFragment extends XmppFragment
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         final PermissionUtils.PermissionResult permissionResult =
-                PermissionUtils.removeBluetoothConnect(permissions, grantResults);
+                PermissionUtils.removeOptionalRtpPermissions(permissions, grantResults);
         if (grantResults.length > 0) {
             if (allGranted(permissionResult.grantResults)) {
                 Activity mXmppActivity = getActivity();
@@ -3710,7 +3659,7 @@ public class ConversationFragment extends XmppFragment
                 }
             } else {
                 @StringRes int res;
-                String firstDenied = getFirstDenied(grantResults, permissions);
+                String firstDenied = getFirstDenied(permissionResult.grantResults, permissionResult.permissions);
                 if (Manifest.permission.RECORD_AUDIO.equals(firstDenied)) {
                     res = R.string.no_microphone_permission;
                 } else if (Manifest.permission.CAMERA.equals(firstDenied)) {
@@ -4390,15 +4339,45 @@ public class ConversationFragment extends XmppFragment
     }
 
     public void jumpTo(final Message message) {
-        if (message.getUuid() == null) return;
-        for (int i = 0; i < messageList.size(); i++) {
-            final var m = messageList.get(i);
-            if (m == null) continue;
-            if (message.getUuid().equals(m.getUuid())) {
-                binding.messagesView.setSelection(i);
-                return;
+        if (message != null) jumpToMessageUuid(message.getUuid(), 8);
+    }
+
+    public void jumpToQuote(Message reply, String quotedText) {
+        if (activity == null || conversation == null || !conversation.getUuid().equals(reply.getConversationUuid())) return;
+        final Element reference = reply.getReply();
+        final String id = reference == null ? null : reference.getAttribute("id");
+        if (reply.getInReplyTo() != null) {
+            jumpTo(reply.getInReplyTo());
+            return;
+        }
+        if (!TextUtils.isEmpty(id)) {
+            jumpToMessageUuid(id, 8);
+            return;
+        }
+        // Older messages only contain a snapshot. Never guess between identical originals.
+        final String quote = quotedText.trim();
+        final String plain = quote.replaceAll("(?m)^> ?", "").trim();
+        int found = -1;
+        synchronized (messageList) {
+            for (int i = 0; i < messageList.size(); i++) {
+                Message item = messageList.get(i);
+                if (item == null || item.getType() == Message.TYPE_STATUS || item.isReaction()) continue;
+                if (reply.getUuid().equals(item.getUuid())) break;
+                if (item.getTimeSent() > reply.getTimeSent()) continue;
+                String raw = item.getRawBody();
+                if (raw == null || raw.trim().isEmpty()) continue;
+                if (plain.equals(raw.trim()) || (quote.startsWith(">") && plain.endsWith(MessageUtils.prepareQuote(item).trim()) &&
+                        (quote.equals(MessageUtils.quote(item, true).trim()) || quote.equals(MessageUtils.quote(item, false).trim())))) {
+                    if (found != -1) {
+                        found = -1;
+                        break;
+                    }
+                    found = i;
+                }
             }
         }
+        if (found >= 0) highlightMessageAtPosition(found);
+        else Toast.makeText(activity, R.string.quote_original_not_found, Toast.LENGTH_SHORT).show();
     }
 
     private void jumpToMessageUuid(final String messageUuid, final int attempt) {
@@ -4408,31 +4387,35 @@ public class ConversationFragment extends XmppFragment
         synchronized (this.messageList) {
             for (int i = 0; i < messageList.size(); i++) {
                 final Message item = messageList.get(i);
-                if (item != null && messageUuid.equals(item.getUuid())) {
+                if (item != null && item.getType() != Message.TYPE_STATUS && item.matchesReplyId(messageUuid)) {
                     highlightMessageAtPosition(i);
                     return;
                 }
             }
         }
         if (attempt < 8) {
-            binding.messagesView.postDelayed(() -> jumpToMessageUuid(messageUuid, attempt + 1), 90);
+            final Conversation current = conversation;
+            binding.messagesView.postDelayed(() -> {
+                if (conversation == current && isAdded()) jumpToMessageUuid(messageUuid, attempt + 1);
+            }, 90);
             return;
         }
         if (attempt < 8 + 20 && activity != null && this.conversation != null && messageList.size() > 0) {
             final long timestamp = this.conversation.loadMoreTimestamp();
-            if (timestamp == 0) {
+            if (timestamp == 0 || activity.xmppConnectionService == null) {
                 return;
             }
             final Conversation conversation = this.conversation;
             activity.xmppConnectionService.loadMoreMessages(conversation, timestamp, new XmppConnectionService.OnMoreMessagesLoaded() {
                 @Override
                 public void onMoreMessagesLoaded(final int c, final Conversation conversation) {
-                    if (ConversationFragment.this.conversation != conversation) {
-                        return;
-                    }
-                    activity.runOnUiThread(() -> {
+                    final Activity currentActivity = activity;
+                    if (currentActivity == null) return;
+                    currentActivity.runOnUiThread(() -> {
+                        if (!isAdded() || activity != currentActivity || ConversationFragment.this.conversation != conversation
+                                || binding == null || c <= 0 || conversation.loadMoreTimestamp() == timestamp) return;
                         synchronized (messageList) {
-                            conversation.populateWithMessages(messageList, activity == null ? null : activity.xmppConnectionService);
+                            conversation.populateWithMessages(messageList, activity.xmppConnectionService);
                             updateStatusMessages();
                             messageListAdapter.notifyDataSetChanged();
                         }
@@ -4452,20 +4435,29 @@ public class ConversationFragment extends XmppFragment
         if (binding == null || binding.messagesView == null) {
             return;
         }
-        setSelection(position, false);
-        binding.messagesView.postDelayed(() -> animateMessageHighlight(position, 0), 130);
+        final Message original = messageList.get(position);
+        final ListView list = binding.messagesView;
+        list.setSelectionFromTop(position, list.getHeight() / 4);
+        list.postDelayed(() -> animateMessageHighlight(original, 0), 130);
     }
 
-    private void animateMessageHighlight(final int position, final int attempt) {
+    private ValueAnimator messageHighlight;
+
+    private void animateMessageHighlight(final Message original, final int attempt) {
         if (binding == null || binding.messagesView == null) {
             return;
         }
         final ListView listView = binding.messagesView;
+        final int position = messageList.indexOf(original);
+        if (position < 0) return;
         final int childIndex = position - listView.getFirstVisiblePosition();
         if (childIndex >= 0 && childIndex < listView.getChildCount()) {
             final View target = listView.getChildAt(childIndex);
             if (target != null && activity != null) {
-                final Drawable originalBackground = target.getBackground();
+                if (messageHighlight != null) messageHighlight.cancel();
+                final Drawable originalForeground = target.getForeground();
+                final android.graphics.drawable.ColorDrawable highlight = new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
+                target.setForeground(highlight);
                 final int accentBase = StyledAttributes.getColor(activity, R.attr.colorAccent);
                 final int accent =
                         Color.argb(
@@ -4483,19 +4475,27 @@ public class ConversationFragment extends XmppFragment
                         ValueAnimator.ofObject(
                                 new ArgbEvaluator(), Color.TRANSPARENT, accent, accentSoft, Color.TRANSPARENT);
                 animator.setDuration(2000);
-                animator.addUpdateListener(
-                        animation -> target.setBackgroundColor((int) animation.getAnimatedValue()));
-                animator.start();
-                target.postDelayed(() -> {
-                    if (target.isAttachedToWindow()) {
-                        target.setBackground(originalBackground);
+                messageHighlight = animator;
+                animator.addUpdateListener(animation -> {
+                    int index = listView.getPositionForView(target);
+                    if (index < 0 || index >= messageList.size() || messageList.get(index) != original || !target.isAttachedToWindow()) {
+                        animation.cancel();
+                    } else {
+                        highlight.setColor((int) animation.getAnimatedValue());
                     }
-                }, 2150);
+                });
+                animator.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(Animator animation) {
+                        if (target.getForeground() == highlight) target.setForeground(originalForeground);
+                        if (messageHighlight == animation) messageHighlight = null;
+                    }
+                });
+                animator.start();
                 return;
             }
         }
         if (attempt < 10) {
-            listView.postDelayed(() -> animateMessageHighlight(position, attempt + 1), 80);
+            listView.postDelayed(() -> animateMessageHighlight(original, attempt + 1), 80);
         }
     }
 
@@ -4797,9 +4797,9 @@ public class ConversationFragment extends XmppFragment
         conversation.setUserSelectedThread(true);
         this.conversation.setCorrectingMessage(message);
         final Editable editable = binding.textinput.getText();
-        this.conversation.setDraftMessage(editable.toString());
+        this.conversation.setDraftMessage(new SpannableStringBuilder(editable));
         this.binding.textinput.setText("");
-        this.binding.textinput.append(message.getBody(true));
+        this.binding.textinput.append(message.getEditableBody(true));
         if (message.getSubject() != null && message.getSubject().length() > 0) {
             this.binding.textinputSubject.setText(message.getSubject());
             this.binding.textinputSubject.setVisibility(View.VISIBLE);
@@ -4927,7 +4927,7 @@ public class ConversationFragment extends XmppFragment
         }
         if (this.conversation != null) {
             final String msg = this.binding.textinput.getText().toString();
-            storeNextMessage(msg);
+            storeNextMessage();
             updateChatState(this.conversation, msg);
             this.activity.xmppConnectionService.getNotificationService().setOpenConversation(null);
         }
@@ -4949,7 +4949,7 @@ public class ConversationFragment extends XmppFragment
         }
         Log.d(Config.LOGTAG, "ConversationFragment.saveMessageDraftStopAudioPlayer()");
         final String msg = this.binding.textinput.getText().toString();
-        storeNextMessage(msg);
+        storeNextMessage();
         updateChatState(this.conversation, msg);
         messageListAdapter.stopAudioPlayer();
         mediaPreviewAdapter.clearPreviews();
@@ -5030,7 +5030,7 @@ public class ConversationFragment extends XmppFragment
         ConversationMenuConfigurator.reloadFeatures(conversation, activity);
         final boolean participating = conversation.getMode() == Conversational.MODE_SINGLE || conversation.getMucOptions().participating();
         if (participating) {
-            this.binding.textinput.setText(this.conversation.getNextMessage());
+            this.binding.textinput.setText(this.conversation.getNextMessageForEditing());
             this.binding.textinput.setSelection(this.binding.textinput.length());
         } else {
             this.binding.textinput.setText(MessageUtils.EMPTY_STRING);
@@ -5689,10 +5689,7 @@ public class ConversationFragment extends XmppFragment
     }
 
     private boolean storeNextMessage() {
-        return storeNextMessage(this.binding.textinput.getText().toString());
-    }
-
-    private boolean storeNextMessage(String msg) {
+        final Editable msg = binding.textinput.getText();
         final boolean participating = conversation.getMode() == Conversational.MODE_SINGLE || conversation.getMucOptions().participating();
         if (this.conversation.getStatus() != Conversation.STATUS_ARCHIVED &&
                 participating &&
@@ -5729,7 +5726,9 @@ public class ConversationFragment extends XmppFragment
         final Presence.Status status;
         final String text = this.binding.textinput == null ? "" : this.binding.textinput.getText().toString();
         final SendButtonAction action;
-        if (hasAttachments) {
+        if (hasAttachments || (c.getCorrectingMessage() != null && !text.isEmpty()
+                && text.equals(c.getCorrectingMessage().getBody())
+                && !c.getCorrectingMessage().hasSameMarkup(binding.textinput.getEditableText()))) {
             action = SendButtonAction.TEXT;
         } else {
             action = SendButtonTool.getAction(getActivity(), c, text, binding.textinputSubject.getText().toString());

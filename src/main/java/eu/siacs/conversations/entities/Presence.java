@@ -51,8 +51,14 @@ public class Presence implements Comparable<Presence> {
     private final String hash;
     private final String node;
     private final String message;
+    private final boolean fromMuc;
 
     public Presence(Status status, String ver, String hash, String node, String message) {
+        this(status, ver, hash, node, message, false);
+    }
+
+    private Presence(Status status, String ver, String hash, String node, String message, boolean fromMuc) {
+        this.fromMuc = fromMuc;
         this.status = status;
         this.ver = ver;
         this.hash = hash;
@@ -61,10 +67,18 @@ public class Presence implements Comparable<Presence> {
     }
 
     public static Presence parse(String show, Element caps, String message) {
+        return parse(show, caps, message, false);
+    }
+
+    public static Presence parse(String show, Element caps, String message, boolean fromMuc) {
         final String hash = caps == null ? null : caps.getAttribute("hash");
         final String ver = caps == null ? null : caps.getAttribute("ver");
         final String node = caps == null ? null : caps.getAttribute("node");
-        return new Presence(Status.fromShowString(show), ver, hash, node, message);
+        return new Presence(Status.fromShowString(show), ver, hash, node, message, fromMuc);
+    }
+
+    public boolean isFromMuc() {
+        return fromMuc;
     }
 
 	public int compareTo(@NonNull Presence other) {

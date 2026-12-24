@@ -351,7 +351,7 @@ public class PresenceParser extends AbstractParser implements
                     MucOptions.User user = mucOptions.deleteUser(from);
                     if (user != null && user.getRealJid() != null) {
                         final Contact contact = account.getRoster().getContact(user.getRealJid());
-                        contact.removePresence(from.getResource());
+                        contact.getPresences().removeMucPresence(from.getResource());
                     }
                     final boolean isSelf = codes.contains(MucOptions.STATUS_CODE_SELF_PRESENCE) || fullJidMatchesOther;
                     if (user != null && !isSelf && !codes.contains(MucOptions.STATUS_CODE_CHANGED_NICK)) {
@@ -476,10 +476,8 @@ public class PresenceParser extends AbstractParser implements
         final Element caps = packet.findChild("c", "http://jabber.org/protocol/caps");
         final String show = packet.findChildContent("show");
         final String message = packet.findChildContent("status");
-        final Presence presence = Presence.parse(show, caps, message);
-        final String resource = from.getResource();
-        contact.updatePresence(resource, presence);
-        contact.setLastResource(resource);
+        final Presence presence = Presence.parse(show, caps, message, true);
+        contact.updatePresence(from.getResource(), presence);
         if (presence.hasCaps()) {
             mXmppConnectionService.fetchCaps(account, user.getRealJid(), presence);
         } else if (TextUtils.isEmpty(contact.getSoftwareVersion())) {

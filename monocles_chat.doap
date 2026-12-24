@@ -487,10 +487,10 @@
     </implements>
     <implements>
         <xmpp:SupportedXep>
-            <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0393.html"/>
+            <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0394.html"/>
             <xmpp:status>complete</xmpp:status>
-            <xmpp:version>0.1.4</xmpp:version>
-            <xmpp:since>1.0</xmpp:since>
+            <xmpp:version>0.3.0</xmpp:version>
+            <xmpp:since>1.0.21</xmpp:since>
         </xmpp:SupportedXep>
     </implements>
     <implements>

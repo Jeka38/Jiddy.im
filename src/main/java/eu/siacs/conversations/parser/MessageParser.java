@@ -62,6 +62,7 @@ import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.MessageUtils;
 import eu.siacs.conversations.xml.Namespace;
+import eu.siacs.conversations.xmpp.markup.MessageMarkup;
 import eu.siacs.conversations.xml.Element;
 import eu.siacs.conversations.xml.LocalizedContent;
 import eu.siacs.conversations.xmpp.InvalidJid;
@@ -715,7 +716,7 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
         if (html != null && html.findChild("body", "http://www.w3.org/1999/xhtml") == null) {
             html = null;
         }
-        final Element markup = packet.findChild("markup", Namespace.MARKUP);
+        final Element markup = MessageMarkup.forBody(packet, body);
         if (from == null || !InvalidJid.isValid(from) || !InvalidJid.isValid(to)) {
             Log.e(Config.LOGTAG, "encountered invalid message from='" + from + "' to='" + to + "'");
             return;
@@ -1049,7 +1050,8 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 }
             }
             if (html != null) message.addPayload(html);
-            if (markup != null) message.addPayload(markup);
+            if (markup != null && message.getEncryption() == Message.ENCRYPTION_NONE
+                    && body.content.equals(message.getRawBody())) message.addPayload(markup);
             message.setSubject(packet.findChildContent("subject"));
             message.setCounterpart(counterpart);
             message.setRemoteMsgId(remoteMsgId);
@@ -1198,6 +1200,12 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                                 replacedMessage.setFileParams(null);
                                 replacedMessage.addPayload(replaceElement);
                             }
+                            replacedMessage.replaceMarkup(message.getMarkup());
+                            replacedMessage.clearReplyReact();
+                            replacedMessage.addPayload(message.getReply());
+                            for (Element fallback : message.getFallbacks("urn:xmpp:reply:0")) replacedMessage.addPayload(fallback);
+                            replacedMessage.setInReplyTo(message.getInReplyTo());
+                            replacedMessage.setBodyLanguage(message.getBodyLanguage());
                             if (replacedMessage.getServerMsgId() == null || message.getServerMsgId() != null) {
                                 replacedMessage.setServerMsgId(message.getServerMsgId());
                             }

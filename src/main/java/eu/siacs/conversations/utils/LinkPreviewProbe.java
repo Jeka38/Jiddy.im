@@ -178,7 +178,7 @@ public final class LinkPreviewProbe {
      * extension does not tell us anything usable, which includes an HTML page (the extension could
      * just as well be a CDN token).
      */
-    private static Kind fromExtension(final String url) {
+    public static Kind fromExtension(final String url) {
         final String path = stripQuery(stripScheme(url));
         final int slash = path.lastIndexOf('/');
         final int dot = path.lastIndexOf('.');

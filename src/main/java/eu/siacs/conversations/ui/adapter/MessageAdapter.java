@@ -1244,6 +1244,9 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             viewHolder.messageBody.setVisibility(View.VISIBLE);
 
             String trimmedBody = message.getBody().trim();
+            SpannableStringBuilder body = getSpannableBody(message);
+            final List<ImageLink> imageLinks = mShowLinksInside && message.isTypeText() && viewHolder.imageLinks != null
+                    && !message.treatAsDownloadable() ? findImageLinks(body, message, viewHolder) : Collections.emptyList();
             // The whole automatic link/media preview hangs off show_links_inside: with it off nothing
             // is classified, nothing is fetched and no card is drawn, so a chat with the option
             // disabled makes no request for a pasted link at all.
@@ -1251,15 +1254,14 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             String resolvedVideoUrl = null;
             // How the first link in the body was classified, or null while that is still unknown.
             LinkPreviewProbe.Kind linkKind = null;
-            if (mShowLinksInside) {
-                resolvedImageUrl = extractFirstImageUrl(trimmedBody);
-                resolvedVideoUrl = resolvedImageUrl == null ? extractFirstVideoUrl(trimmedBody) : null;
+            if (mShowLinksInside && imageLinks.isEmpty()) {
+                resolvedImageUrl = extractFirstMediaUrl(trimmedBody, LinkPreviewProbe.Kind.IMAGE);
+                resolvedVideoUrl = resolvedImageUrl == null ? extractFirstMediaUrl(trimmedBody, LinkPreviewProbe.Kind.VIDEO) : null;
                 final String firstUrl = extractFirstUrl(trimmedBody);
                 if (firstUrl != null) {
                     linkKind = LinkPreviewProbe.cached(firstUrl);
-                    // An extension-less link may still be a picture. Only a message whose body is
-                    // basically just that link grows an inline image, so a link quoted inside prose
-                    // never does.
+                    // Images embedded in prose are handled by displayImageLinks. Keep the existing
+                    // single-media view for standalone links and video thumbnails.
                     final boolean bodyIsMostlyTheLink = firstUrl.length() * 100 >= trimmedBody.length() * 60;
                     if (resolvedImageUrl == null && resolvedVideoUrl == null && bodyIsMostlyTheLink) {
                         if (linkKind == LinkPreviewProbe.Kind.IMAGE) {
@@ -1344,9 +1346,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 viewHolder.richlinkview.setVisibility(GONE);
             }
 
-            // Обработка текста сообщения
-            SpannableStringBuilder body = getSpannableBody(message);
-
             final int meCommandIndex = message.getMeCommandIndex();
             final boolean hasMeCommand = meCommandIndex >= 0;
             final SpannableString nick = UIHelper.getColoredUsername(activity.xmppConnectionService, message);
@@ -1363,8 +1362,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 }
             }
 
-            // messages are plain text: quotes are shown as the raw "> " lines, without a quote bar
-
             if (message.getConversation().getMode() == Conversation.MODE_MULTI && message.getStatus() == Message.STATUS_RECEIVED) {
                 if (message.getConversation() instanceof Conversation) {
                     final Conversation conversation = (Conversation) message.getConversation();
@@ -1377,6 +1374,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 }
             }
 
+            if (!imageLinks.isEmpty()) {
+                displayImageLinks(viewHolder, message, body, imageLinks, darkBackground);
+                return;
+            }
             MyLinkify.addLinks(body, message.getConversation().getAccount(), message.getConversation().getJid());
             // A code message is rendered in a sibling TextView: it needs its own typeface and
             // movement method, and the wrapping TextView above is kept for ordinary text.
@@ -1407,8 +1408,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 // on the card does nothing and a long press opens the menu as on any other message.
                 final CharSequence drawn = viewHolder.codeBody.getText();
                 if (drawn instanceof android.text.Spanned) {
-                    viewHolder.codeBody.setOnTouchListener(
-                            new CodeBlockSpan.CopyButtonTouchListener((android.text.Spanned) drawn));
+                    wireBodyMenu(viewHolder.codeBody, message, viewHolder.messageClick, viewHolder.messageLongClick,
+                            new CodeBlockSpan.CopyButtonTouchListener((Spanned) drawn));
                 }
             }
         } else {
@@ -1420,6 +1421,91 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         }
     }
 
+    private static final String LINK_PUNCTUATION = ".,;:!?)}]»”\"";
+    private static final Pattern WEB_LINK = Pattern.compile(
+            "(?i)https?://[^\\s<>]+(?<![" + Pattern.quote(LINK_PUNCTUATION) + "])");
+
+    private static final class ImageLink {
+        final String url;
+
+        ImageLink(String url) {
+            this.url = url;
+        }
+    }
+
+    private List<ImageLink> findImageLinks(SpannableStringBuilder body, Message message, ViewHolder holder) {
+        Matcher matcher = WEB_LINK.matcher(body);
+        if (body.getSpans(0, body.length(), CodeBlockSpan.class).length != 0) {
+            return Collections.emptyList();
+        }
+        List<ImageLink> links = new ArrayList<>();
+        while (matcher.find()) {
+            if (matcher.start() == 0 && matcher.end() == body.length()) return Collections.emptyList();
+            if (body.getSpans(matcher.start(), matcher.end(), QuoteSpan.class).length != 0) continue;
+            String url = matcher.group();
+            LinkPreviewProbe.Kind kind = LinkPreviewProbe.cached(url);
+            if (kind == null) {
+                probeLinkForPreview(message, holder, url);
+            } else if (kind == LinkPreviewProbe.Kind.IMAGE) {
+                // Track positions through /me expansion. Decode display URLs only after splitting.
+                ImageLink link = new ImageLink(url);
+                body.setSpan(link, matcher.start(), matcher.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                links.add(link);
+            }
+        }
+        return links;
+    }
+
+    private void displayImageLinks(ViewHolder holder, Message message, SpannableStringBuilder body,
+                                   List<ImageLink> links, boolean darkBackground) {
+        holder.messageBody.setVisibility(GONE);
+        LinearLayout container = holder.imageLinks;
+        container.setVisibility(VISIBLE);
+        int from = 0;
+        final int size = activity.getResources().getDimensionPixelSize(R.dimen.image_preview_width);
+        for (ImageLink link : links) {
+            int end = body.getSpanEnd(link);
+            body.removeSpan(link);
+            if (end <= from) continue;
+            // Keep punctuation after the URL with the sentence above the preview.
+            while (end < body.length() && LINK_PUNCTUATION.indexOf(body.charAt(end)) >= 0) end++;
+            addLinkText(holder, message, body, from, end, darkBackground);
+            ImageView image = (ImageView) activity.getLayoutInflater().inflate(R.layout.message_link_image, container, false);
+            image.setContentDescription(link.url);
+            image.setOnClickListener(v -> ViewUtil.view(activity, Uri.parse(link.url), "image/*"));
+            image.setOnLongClickListener(holder.messageLongClick);
+            container.addView(image);
+            Glide.with(activity).load(link.url).override(size, size).fitCenter().into(image);
+            from = end;
+            while (from < body.length() && Character.isWhitespace(body.charAt(from))) from++;
+        }
+        if (from < body.length()) addLinkText(holder, message, body, from, body.length(), darkBackground);
+    }
+
+    private void addLinkText(ViewHolder holder, Message message, SpannableStringBuilder body,
+                             int start, int end, boolean darkBackground) {
+        SpannableStringBuilder part = new SpannableStringBuilder(body, start, end);
+        MyLinkify.addLinks(part, message.getConversation().getAccount(), message.getConversation().getJid());
+        TextView text = new TextView(activity);
+        text.setTextAppearance(darkBackground ? R.style.TextAppearance_Conversations_Body1_OnDark
+                : R.style.TextAppearance_Conversations_Body1);
+        text.setBreakStrategy(holder.messageBody.getBreakStrategy());
+        text.setMovementMethod(textBodyMovementMethod());
+        text.setText(part);
+        wireBodyMenu(text, message, holder.messageClick, holder.messageLongClick, null);
+        holder.imageLinks.addView(text, WRAP_CONTENT, WRAP_CONTENT);
+    }
+
+    private void clearImageLinks(LinearLayout container) {
+        if (container == null || container.getChildCount() == 0) return;
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (child instanceof ImageView) Glide.with(activity).clear((ImageView) child);
+        }
+        container.removeAllViews();
+        container.setVisibility(GONE);
+    }
+
     /**
      * The MIME a link already implies from its extension, or {@code null} when it says nothing.
      * Used so a tap on a media URL goes to the internal viewer instead of an external app.
@@ -1428,18 +1514,11 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         if (url == null) {
             return null;
         }
-        final int query = url.indexOf('?');
-        final String path = (query < 0 ? url : url.substring(0, query)).toLowerCase(Locale.ROOT);
-        final int dot = path.lastIndexOf('.');
-        final int slash = path.lastIndexOf('/');
-        if (dot < 0 || dot < slash) {
-            return null;
-        }
-        final String extension = path.substring(dot + 1);
-        if (("|" + LinkPreviewProbe.IMAGE_EXTENSIONS + "|").contains("|" + extension + "|")) {
+        final LinkPreviewProbe.Kind kind = LinkPreviewProbe.cached(url);
+        if (kind == LinkPreviewProbe.Kind.IMAGE) {
             return "image/*";
         }
-        if (("|" + LinkPreviewProbe.VIDEO_EXTENSIONS + "|").contains("|" + extension + "|")) {
+        if (kind == LinkPreviewProbe.Kind.VIDEO) {
             return "video/*";
         }
         return null;
@@ -1484,8 +1563,12 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             return;
         }
         service.mWebPreviewExecutor.execute(() -> {
-            pendingLinkProbes.remove(url);
-            final LinkPreviewProbe.Kind kind = LinkPreviewProbe.resolve(url, service);
+            final LinkPreviewProbe.Kind kind;
+            try {
+                kind = LinkPreviewProbe.resolve(url, service);
+            } finally {
+                pendingLinkProbes.remove(url);
+            }
             // Anything but image/video is a plain link, so there is nothing to draw. A null answer
             // means another row is already probing this link, and that probe rebinds the rows.
             if (kind != LinkPreviewProbe.Kind.IMAGE && kind != LinkPreviewProbe.Kind.VIDEO) {
@@ -1536,21 +1619,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     }
 
     private BetterLinkMovementMethod mTextBodyMovementMethod;
-
-    /**
-     * Extensions that the chat shows as an inline image preview. The lists live in {@link
-     * LinkPreviewProbe}, so the body scanner here and the link classifier there cannot drift apart: a
-     * pasted link is matched only by its extension, and anything else is resolved once by the probe.
-     */
-    private static final String IMAGE_EXTENSIONS = LinkPreviewProbe.IMAGE_EXTENSIONS;
-
-    /**
-     * Extensions that are a video, not a picture. {@code webm} used to sit in the image list, so a
-     * pasted link to a video was handed to Glide, which cannot decode it: the preview stayed empty
-     * and only the raw text was left. Videos get their own preview (a thumbnail plus the play badge)
-     * and open through the internal player when it is enabled.
-     */
-    private static final String VIDEO_EXTENSIONS = LinkPreviewProbe.VIDEO_EXTENSIONS;
 
     /**
      * Longest side a cached first frame is kept at. A full 1080×1920 frame is ~7.9 MB as ARGB_8888,
@@ -1706,32 +1774,23 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         }).start();
     }
 
-    private String extractFirstImageUrl(String text) {
-        return extractFirstUrlWithExtension(text, IMAGE_EXTENSIONS);
-    }
-
-    private String extractFirstVideoUrl(String text) {
-        return extractFirstUrlWithExtension(text, VIDEO_EXTENSIONS);
-    }
-
-    private static String extractFirstUrlWithExtension(final String text, final String extensions) {
+    private static String extractFirstMediaUrl(final String text, final LinkPreviewProbe.Kind kind) {
         if (text == null) {
             return null;
         }
-        final Pattern pattern = Pattern.compile(
-                "(?i)(https?://[^\\s]+?\\.(" + extensions + "))(?:\\?.*?)?(?=\\s|$|[.,;:!?)}\\]])");
-        final Matcher matcher = pattern.matcher(text);
-        if (matcher.find()) {
-            return matcher.group(1);
+        final Matcher matcher = WEB_LINK.matcher(text);
+        while (matcher.find()) {
+            String url = matcher.group();
+            if (LinkPreviewProbe.fromExtension(url) == kind) return url;
         }
         return null;
     }
 
     private String extractFirstUrl(String text) {
         if (text == null) return null;
-        Matcher matcher = Pattern.compile("(?i)(https?://[^\\s]+)").matcher(text);
+        Matcher matcher = WEB_LINK.matcher(text);
         if (matcher.find()) {
-            return matcher.group(1).replaceAll("[.,;:!?)}\\]>]+$", "");
+            return matcher.group();
         }
         return null;
     }
@@ -2562,6 +2621,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             }
         }
 
+        if (viewHolder.imageLinks == null && viewHolder.messageBody != null) {
+            viewHolder.imageLinks = view.findViewById(R.id.image_link_previews);
+        }
+        clearImageLinks(viewHolder.imageLinks);
         if (viewHolder.avatarLongPressRunnable != null) {
             handler.removeCallbacks(viewHolder.avatarLongPressRunnable);
         }
@@ -2778,27 +2841,9 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         // land on a clickable span (a URL or the "show more"/"show less" span) - following the
         // link and opening the menu at the same time was the old conflict.
         if (viewHolder.messageBody != null) {
-            final TextView body = viewHolder.messageBody;
-            // The flag has to be computed on ACTION_DOWN: following a link (or toggling the
-            // "show more" span) replaces the text and its layout before the click callback runs.
-            final boolean[] bodyDownOnSpan = new boolean[1];
-            body.setOnTouchListener((v, event) -> {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    bodyDownOnSpan[0] = isTouchOnClickableSpan(body, event.getX(), event.getY());
-                }
-                return false;
-            });
-            body.setOnClickListener(v -> {
-                if (!bodyDownOnSpan[0]) {
-                    messageContextClickListener.onClick(v);
-                }
-            });
-            body.setOnLongClickListener(v -> {
-                if (bodyDownOnSpan[0]) {
-                    return false;
-                }
-                return messageContextLongClickListener.onLongClick(v);
-            });
+            viewHolder.messageClick = messageContextClickListener;
+            viewHolder.messageLongClick = messageContextLongClickListener;
+            wireBodyMenu(viewHolder.messageBody, message, messageContextClickListener, messageContextLongClickListener, null);
         }
 
         // A code message is rendered in the sibling TextView. Copying is deliberate: only the copy
@@ -2935,7 +2980,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                                     UIHelper.getFileDescriptionString(activity, message)),
                             darkBackground, type);
                 }
-            } else if (message.bodyIsOnlyEmojis() && (message.getType() != Message.TYPE_PRIVATE || (conversation instanceof Conversation && ((Conversation) conversation).hasPermanentCounterpart()))) {
+            } else if (message.getMarkup() == null && message.bodyIsOnlyEmojis() && (message.getType() != Message.TYPE_PRIVATE || (conversation instanceof Conversation && ((Conversation) conversation).hasPermanentCounterpart()))) {
                 displayEmojiMessage(viewHolder, getSpannableBody(message), darkBackground);
             } else {
                 displayTextMessage(viewHolder, message, darkBackground, type);
@@ -3160,7 +3205,48 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     }
 
 
+    private static String touchedQuote(TextView view, float y) {
+        if (!(view.getText() instanceof Spanned text)) return null;
+        Layout layout = view.getLayout();
+        int localY = (int) y - view.getTotalPaddingTop() + view.getScrollY();
+        if (layout == null || localY < 0 || localY >= layout.getHeight()) return null;
+        int line = layout.getLineForVertical(localY);
+        int start = layout.getLineStart(line), end = layout.getLineEnd(line);
+        if (start >= end) return null;
+        for (QuoteSpan quote : text.getSpans(start, end, QuoteSpan.class)) {
+            return text.subSequence(text.getSpanStart(quote), text.getSpanEnd(quote)).toString();
+        }
+        return null;
+    }
+
+    private void wireBodyMenu(TextView body, Message message, View.OnClickListener click,
+                              View.OnLongClickListener longClick, View.OnTouchListener copyCode) {
+        // Opening a link or expanding the text can change the layout before the click arrives.
+        final boolean[] onSpan = new boolean[1];
+        final String[] quote = new String[1];
+        body.setOnTouchListener((v, event) -> {
+            if (copyCode != null && copyCode.onTouch(v, event)) return true;
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                onSpan[0] = isTouchOnClickableSpan(body, event.getX(), event.getY());
+                quote[0] = onSpan[0] ? null : touchedQuote(body, event.getY());
+            }
+            return false;
+        });
+        body.setOnClickListener(v -> {
+            if (onSpan[0]) return;
+            if (quote[0] != null && mConversationFragment != null) {
+                mConversationFragment.jumpToQuote(message, quote[0]);
+            } else {
+                click.onClick(v);
+            }
+        });
+        body.setOnLongClickListener(v -> !onSpan[0] && longClick.onLongClick(v));
+    }
+
     private static class ViewHolder {
+        private LinearLayout imageLinks;
+        private View.OnClickListener messageClick;
+        private View.OnLongClickListener messageLongClick;
 
         public Button load_more_messages;
         public ImageView edit_indicator;

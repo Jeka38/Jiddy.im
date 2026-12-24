@@ -206,6 +206,9 @@ public class SessionDescription {
                 entry : contentMap.contents.entrySet()) {
             final String name = entry.getKey();
             checkNoWhitespace(name, "content name must not contain any whitespace");
+            if (name.length() > 16) {
+                throw new IllegalArgumentException("mid should not be longer than 16 chars");
+            }
             final DescriptionTransport<RtpDescription, IceUdpTransportInfo> descriptionTransport =
                     entry.getValue();
             final RtpDescription description = descriptionTransport.description;

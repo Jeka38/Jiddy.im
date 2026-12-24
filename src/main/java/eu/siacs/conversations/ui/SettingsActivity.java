@@ -826,6 +826,17 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             });
         }
 
+        final Preference checkForUpdatesNowPreference = mSettingsFragment.findPreference("check_for_updates_now");
+        if (checkForUpdatesNowPreference != null) {
+            checkForUpdatesNowPreference.setOnPreferenceClickListener(preference -> {
+                if (xmppConnectionService != null) {
+                    xmppConnectionService.checkForUpdates("enabled");
+                    ToastCompat.makeText(this, R.string.checking_for_updates, Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            });
+        }
+
         if (Config.ONLY_INTERNAL_STORAGE) {
             final Preference cleanCachePreference = mSettingsFragment.findPreference("clean_cache");
             if (cleanCachePreference != null) {

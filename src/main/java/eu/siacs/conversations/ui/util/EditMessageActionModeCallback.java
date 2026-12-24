@@ -33,6 +33,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.text.TextUtils;
+import android.text.Editable;
+import android.text.Spanned;
+import android.widget.EditText;
+import androidx.appcompat.app.AlertDialog;
+import eu.siacs.conversations.entities.MarkupSpan.Editor;
+import eu.siacs.conversations.xmpp.markup.MessageMarkup.Type;
 import android.view.ActionMode;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -45,9 +51,11 @@ public class EditMessageActionModeCallback implements ActionMode.Callback {
 
     private final EditMessage editMessage;
     private final ClipboardManager clipboardManager;
+    private final Runnable onFormat;
 
-    public EditMessageActionModeCallback(EditMessage editMessage) {
+    public EditMessageActionModeCallback(EditMessage editMessage, Runnable onFormat) {
         this.editMessage = editMessage;
+        this.onFormat = onFormat;
         this.clipboardManager =
                 (ClipboardManager)
                         editMessage.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
@@ -55,6 +63,10 @@ public class EditMessageActionModeCallback implements ActionMode.Callback {
 
     @Override
     public boolean onCreateActionMode(final ActionMode mode, final Menu menu) {
+        if (editMessage.hasSelection()) {
+            menu.add(Menu.NONE, R.id.markup_format, 0, R.string.markup_format);
+            return true;
+        }
         final MenuInflater inflater = mode.getMenuInflater();
         inflater.inflate(R.menu.edit_message_actions, menu);
         final MenuItem pasteAsQuote = menu.findItem(R.id.paste_as_quote);
@@ -83,6 +95,33 @@ public class EditMessageActionModeCallback implements ActionMode.Callback {
 
     @Override
     public boolean onActionItemClicked(final ActionMode mode, final MenuItem item) {
+        if (item.getItemId() == R.id.markup_format) {
+            int start = Math.min(editMessage.getSelectionStart(), editMessage.getSelectionEnd());
+            int end = Math.max(editMessage.getSelectionStart(), editMessage.getSelectionEnd());
+            mode.finish();
+            if (start < 0 || start >= end) return true;
+            Type[] types = {Type.STRONG, Type.EMPHASIS, Type.DELETED, Type.CODE, Type.CODE_BLOCK,
+                    Type.QUOTE, Type.LIST_ITEM, Type.LIST_ITEM_ORDERED, null};
+            new AlertDialog.Builder(editMessage.getContext()).setTitle(R.string.markup_format)
+                    .setItems(R.array.markup_options, (dialog, index) -> {
+                        Type type = types[index];
+                        if (type == Type.CODE_BLOCK) {
+                            EditText input = new EditText(editMessage.getContext());
+                            input.setSingleLine();
+                            input.setHint(R.string.markup_language);
+                            new AlertDialog.Builder(editMessage.getContext()).setView(input)
+                                    .setTitle(R.string.markup_language)
+                                    .setNegativeButton(R.string.cancel, null)
+                                    .setPositiveButton(R.string.ok, (d, w) -> {
+                                        String language = input.getText().toString().trim();
+                                        format(start, end, type, language.isEmpty() ? null : language);
+                                    }).show();
+                        } else {
+                            format(start, end, type, null);
+                        }
+                    }).show();
+            return true;
+        }
         if (item.getItemId() == R.id.paste_as_quote) {
             final ClipData primaryClip = clipboardManager.getPrimaryClip();
             if (primaryClip != null && primaryClip.getItemCount() > 0) {
@@ -95,4 +134,22 @@ public class EditMessageActionModeCallback implements ActionMode.Callback {
 
     @Override
     public void onDestroyActionMode(ActionMode mode) {}
+
+    private void format(int start, int end, Type type, String argument) {
+        Editable text = editMessage.getEditableText();
+        if (end > text.length()) return;
+        for (Editor old : text.getSpans(start, end, Editor.class)) {
+            int left = text.getSpanStart(old), right = text.getSpanEnd(old);
+            if (type != null && type != old.type && !(type.list() && old.type.list())) {
+                if (type.inline() || old.type.inline() || (start >= left && end <= right)
+                        || (left >= start && right <= end)) continue;
+            }
+            if (type == Type.QUOTE && left <= start && end <= right && (start != left || end != right)) continue;
+            text.removeSpan(old);
+            if (left < start) text.setSpan(new Editor(old.type, old.argument), left, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (right > end) text.setSpan(new Editor(old.type, old.argument), end, right, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (type != null) text.setSpan(new Editor(type, argument), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        onFormat.run();
+    }
 }

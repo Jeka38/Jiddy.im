@@ -73,7 +73,7 @@ dependencies {
     playstoreImplementation 'com.android.installreferrer:installreferrer:2.2'
     implementation 'com.github.open-keychain.open-keychain:openpgp-api:v5.7.1'
     implementation("com.github.CanHub:Android-Image-Cropper:2.2.0")
-    implementation 'im.conversations.webrtc:webrtc-android:119.0.1'
+    implementation 'im.conversations.webrtc:webrtc-android:129.0.0'
     implementation 'org.jitsi:org.otr4j:0.23'
     implementation 'org.bouncycastle:bcmail-jdk18on:1.78.1'
     implementation 'org.gnu.inet:libidn:1.15'
@@ -159,8 +159,8 @@ android {
         targetSdkVersion 34
 
         // versionNameSuffix " -beta_(13.12.2026)" // " beta_(XXXX-XX-XX)" // activate for beta versions
-        versionCode 520
-        versionName "1.0.20"
+        versionCode 521
+        versionName "1.0.21"
         //resConfigs "en"
 
         archivesBaseName += "-$versionName"

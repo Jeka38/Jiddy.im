@@ -31,6 +31,8 @@ public class RtpCapability {
     );
 
     public static Capability check(final Presence presence) {
+        // room/nick describes the client in a room, not a device at contact/nick.
+        if (presence.isFromMuc()) return Capability.NONE;
         final ServiceDiscoveryResult disco = presence.getServiceDiscoveryResult();
         final List<String> features = disco == null ? Collections.emptyList() : disco.getFeatures();
         if (features.containsAll(BASIC_RTP_REQUIREMENTS)) {

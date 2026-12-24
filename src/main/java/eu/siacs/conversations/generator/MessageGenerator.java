@@ -91,6 +91,10 @@ public class MessageGenerator extends AbstractGenerator {
             if (message.getSubject() != null && message.getSubject().length() > 0) packet.addChild("subject").setContent(message.getSubject());
             // Legacy encryption can't handle advanced payloads
             for (Element el : message.getPayloads()) {
+                if ("markup".equals(el.getName()) && Namespace.MARKUP.equals(el.getNamespace())) {
+                    if (message.getRawBody() == null || message.isMessageDeleted()) continue;
+                    el.setAttribute("xml:lang", message.getBodyLanguage());
+                }
                 packet.addChild(el);
             }
         } else {

@@ -1,14 +1,8 @@
 package eu.siacs.conversations.ui.util;
 
-import android.Manifest;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.os.Build;
 
 import com.google.common.base.Optional;
-
-import java.util.ArrayList;
-import java.util.List;
 
 import static eu.siacs.conversations.ui.ConversationFragment.REQUEST_START_AUDIO_CALL;
 import static eu.siacs.conversations.ui.ConversationFragment.REQUEST_START_VIDEO_CALL;
@@ -21,7 +15,8 @@ import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.ui.RtpSessionActivity;
 import eu.siacs.conversations.ui.XmppActivity;
-import eu.siacs.conversations.xml.Namespace;
+import eu.siacs.conversations.services.CallIntegrationConnectionService;
+import eu.siacs.conversations.utils.PermissionUtils;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.jingle.AbstractJingleConnection;
 import eu.siacs.conversations.xmpp.jingle.JingleConnectionManager;
@@ -37,7 +32,7 @@ public class CallManager {
             ToastCompat.makeText(activity, R.string.disable_tor_to_make_call, ToastCompat.LENGTH_SHORT).show();
             return;
         }
-        if (hasPermissions(REQUEST_START_AUDIO_CALL, activity, Manifest.permission.RECORD_AUDIO)) {
+        if (PermissionUtils.hasPermission(activity, PermissionUtils.rtpPermissions(false), REQUEST_START_AUDIO_CALL)) {
             triggerRtpSession(RtpSessionActivity.ACTION_MAKE_VOICE_CALL, activity, conversation);
         }
     }
@@ -47,19 +42,25 @@ public class CallManager {
             ToastCompat.makeText(activity, R.string.disable_tor_to_make_call, ToastCompat.LENGTH_SHORT).show();
             return;
         }
-        if (hasPermissions(REQUEST_START_VIDEO_CALL, activity, Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
+        if (PermissionUtils.hasPermission(activity, PermissionUtils.rtpPermissions(true), REQUEST_START_VIDEO_CALL)) {
             triggerRtpSession(RtpSessionActivity.ACTION_MAKE_VIDEO_CALL, activity, conversation);
         }
     }
 
     public static void triggerRtpSession(final String action, XmppActivity activity, Conversation conversation) {
+        if (activity.xmppConnectionService == null || conversation == null || conversation.getAccount() == null) return;
         if (activity.xmppConnectionService.getJingleConnectionManager().isBusy()) {
             ToastCompat.makeText(activity, R.string.only_one_call_at_a_time, ToastCompat.LENGTH_LONG).show();
             return;
         }
 
+        final Account account = conversation.getAccount();
+        if (account.setOption(Account.OPTION_SOFT_DISABLED, false)) {
+            activity.xmppConnectionService.updateAccount(account);
+        }
         final Contact contact = conversation.getContact();
-        if (RtpCapability.jmiSupport(contact)) {
+        if (contact == null) return;
+        if (Config.USE_JINGLE_MESSAGE_INIT && RtpCapability.jmiSupport(contact)) {
             triggerRtpSession(contact.getAccount(), contact.getJid().asBareJid(), action, activity);
         } else {
             final RtpCapability.Capability capability;
@@ -75,13 +76,9 @@ public class CallManager {
     }
 
     private static void triggerRtpSession(final Account account, final Jid with, final String action, XmppActivity activity) {
-        final Intent intent = new Intent(activity, RtpSessionActivity.class);
-        intent.setAction(action);
-        intent.putExtra(RtpSessionActivity.EXTRA_ACCOUNT, account.getJid().toEscapedString());
-        intent.putExtra(RtpSessionActivity.EXTRA_WITH, with.toEscapedString());
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        activity.startActivity(intent);
+        if (activity.xmppConnectionService == null || activity.isFinishing() || activity.isDestroyed()) return;
+        CallIntegrationConnectionService.placeCall(
+                activity.xmppConnectionService, account, with, RtpSessionActivity.actionToMedia(action));
     }
 
     public static void returnToOngoingCall(XmppActivity activity, Conversation conversation) {
@@ -91,35 +88,17 @@ public class CallManager {
             final Intent intent = new Intent(activity, RtpSessionActivity.class);
             intent.putExtra(RtpSessionActivity.EXTRA_ACCOUNT, id.getAccount().getJid().asBareJid().toEscapedString());
             intent.putExtra(RtpSessionActivity.EXTRA_WITH, id.getWith().toEscapedString());
+            intent.setAction(Intent.ACTION_VIEW);
             if (id instanceof AbstractJingleConnection) {
-                intent.setAction(Intent.ACTION_VIEW);
                 intent.putExtra(RtpSessionActivity.EXTRA_SESSION_ID, id.getSessionId());
-            } else if (id instanceof JingleConnectionManager.RtpSessionProposal) {
-                if (((JingleConnectionManager.RtpSessionProposal) id).media.contains(Media.VIDEO)) {
-                    intent.setAction(RtpSessionActivity.ACTION_MAKE_VIDEO_CALL);
-                } else {
-                    intent.setAction(RtpSessionActivity.ACTION_MAKE_VOICE_CALL);
-                }
+            } else if (id instanceof JingleConnectionManager.RtpSessionProposal proposal) {
+                intent.putExtra(RtpSessionActivity.EXTRA_LAST_ACTION, Media.audioOnly(proposal.media)
+                        ? RtpSessionActivity.ACTION_MAKE_VOICE_CALL : RtpSessionActivity.ACTION_MAKE_VIDEO_CALL);
+                intent.putExtra(RtpSessionActivity.EXTRA_PROPOSED_SESSION_ID, proposal.sessionId);
+            } else {
+                return;
             }
             activity.startActivity(intent);
-        }
-    }
-
-    private static boolean hasPermissions(int requestCode, XmppActivity activity, String... permissions) {
-        final List<String> missingPermissions = new ArrayList<>();
-        for (String permission : permissions) {
-            if (Config.ONLY_INTERNAL_STORAGE && permission.equals(Manifest.permission.WRITE_EXTERNAL_STORAGE) && permission.equals(Manifest.permission.READ_EXTERNAL_STORAGE) || Config.ONLY_INTERNAL_STORAGE && permission.equals(Manifest.permission.READ_MEDIA_IMAGES) && permission.equals(Manifest.permission.READ_MEDIA_AUDIO) && permission.equals(Manifest.permission.READ_MEDIA_VIDEO)) {
-                continue;
-            }
-            if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                missingPermissions.add(permission);
-            }
-        }
-        if (missingPermissions.size() == 0) {
-            return true;
-        } else {
-            activity.requestPermissions(missingPermissions.toArray(new String[missingPermissions.size()]), requestCode);
-            return false;
         }
     }
 }

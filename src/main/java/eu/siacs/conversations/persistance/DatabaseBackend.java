@@ -1110,6 +1110,7 @@ public class DatabaseBackend extends SQLiteOpenHelper {
         final var result = new Hashtable<String, Message>();
         if (ids.isEmpty()) return result;
         final ArrayList<String> params = new ArrayList<>();
+        params.add(conversation.getUuid());
         final ArrayList<String> template = new ArrayList<>();
         for (final var id : ids) {
             template.add("?");
@@ -1124,7 +1125,7 @@ public class DatabaseBackend extends SQLiteOpenHelper {
                 "SELECT * FROM " + Message.TABLENAME + " " +
                         "LEFT JOIN monocles." + Message.TABLENAME +
                         "  USING (" + Message.UUID + ")" +
-                        "WHERE " + Message.UUID + " IN (" + TextUtils.join(",", template) + ") OR " + Message.SERVER_MSG_ID + " IN (" + TextUtils.join(",", template) + ") OR " + Message.REMOTE_MSG_ID + " IN (" + TextUtils.join(",", template) + ")",
+                        " WHERE " + Message.CONVERSATION + "=? AND (" + Message.UUID + " IN (" + TextUtils.join(",", template) + ") OR " + Message.SERVER_MSG_ID + " IN (" + TextUtils.join(",", template) + ") OR " + Message.REMOTE_MSG_ID + " IN (" + TextUtils.join(",", template) + "))",
                 params.toArray(new String[0])
         );
 

@@ -15,7 +15,6 @@ import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
-import androidx.core.content.ContextCompat;
 
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
@@ -31,6 +30,7 @@ import eu.siacs.conversations.xmpp.jingle.Media;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -48,7 +48,7 @@ public class CallIntegration extends Connection {
      * SecurityException
      */
     private static final List<String> BROKEN_DEVICE_MODELS =
-            Arrays.asList("OnePlus6", "gtaxlwifi", "YT-X705F");
+            Arrays.asList("OnePlus6", "gtaxlwifi", "a5y17lte", "YT-X705F", "HWAGS2");
 
     public static final int DEFAULT_TONE_VOLUME = 60;
     private static final int DEFAULT_MEDIA_PLAYER_VOLUME = 90;
@@ -56,7 +56,8 @@ public class CallIntegration extends Connection {
     private final Context context;
 
     private final AppRTCAudioManager appRTCAudioManager;
-    private AudioDevice initialAudioDevice = null;
+    private volatile AudioDevice initialAudioDevice = null;
+    private final AtomicBoolean audioRoutingRequested = new AtomicBoolean(false);
     private final AtomicBoolean initialAudioDeviceConfigured = new AtomicBoolean(false);
     private final AtomicBoolean delayedDestructionInitiated = new AtomicBoolean(false);
     private final AtomicBoolean isDestroyed = new AtomicBoolean(false);
@@ -81,8 +82,6 @@ public class CallIntegration extends Connection {
             this.appRTCAudioManager = null;
         } else {
             this.appRTCAudioManager = new AppRTCAudioManager(context);
-            ContextCompat.getMainExecutor(context)
-                    .execute(() -> this.appRTCAudioManager.start(this::onAudioDeviceChanged));
         }
         setRingbackRequested(true);
     }
@@ -163,36 +162,30 @@ public class CallIntegration extends Connection {
     }
 
     public Set<AudioDevice> getAudioDevices() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return getAudioDevicesUpsideDownCake();
-        } else if (selfManaged()) {
-            return getAudioDevicesOreo();
-        } else {
+        if (!selfManaged()) {
             return getAudioDevicesFallback();
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return getAudioDevicesUpsideDownCake();
         }
+        return getAudioDevicesOreo();
     }
 
     public AudioDevice getSelectedAudioDevice() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return getAudioDeviceUpsideDownCake();
-        } else if (selfManaged()) {
-            return getAudioDeviceOreo();
-        } else {
+        if (!selfManaged()) {
             return getAudioDeviceFallback();
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return getAudioDeviceUpsideDownCake();
         }
+        return getAudioDeviceOreo();
     }
 
     public void setAudioDevice(final AudioDevice audioDevice) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            setAudioDeviceUpsideDownCake(audioDevice);
-        } else if (selfManaged()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                setAudioDeviceOreo(audioDevice);
-            } else {
-                throw new AssertionError("Trying to set audio devices on unsupported version");
-            }
-        } else {
+        if (!selfManaged()) {
             setAudioDeviceFallback(audioDevice);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setAudioDeviceUpsideDownCake(audioDevice);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            setAudioDeviceOreo(audioDevice);
         }
     }
 
@@ -362,7 +355,7 @@ public class CallIntegration extends Connection {
             }
         } else if (state == STATE_DISCONNECTED) {
             final var audioManager = this.appRTCAudioManager;
-            if (audioManager != null) {
+            if (audioManager != null && audioRoutingRequested.get()) {
                 audioManager.executeOnMain(audioManager::stop);
             }
         }
@@ -477,7 +470,13 @@ public class CallIntegration extends Connection {
     private void onAudioDeviceChanged(
             final CallIntegration.AudioDevice selectedAudioDevice,
             final Set<CallIntegration.AudioDevice> availableAudioDevices) {
-        if (this.initialAudioDevice != null
+        if (audioRoutingRequested.get()) configureInitialAudioDevice(availableAudioDevices);
+        final var callback = this.callback;
+        if (callback != null) callback.onAudioDeviceChanged(selectedAudioDevice, availableAudioDevices);
+    }
+
+    private void configureInitialAudioDevice(final Set<AudioDevice> availableAudioDevices) {
+        if (this.initialAudioDevice != null && !availableAudioDevices.isEmpty()
                 && this.initialAudioDeviceConfigured.compareAndSet(false, true)) {
             if (availableAudioDevices.contains(this.initialAudioDevice)
                     && !availableAudioDevices.contains(AudioDevice.BLUETOOTH)) {
@@ -490,11 +489,6 @@ public class CallIntegration extends Connection {
                                 + availableAudioDevices);
             }
         }
-        final var callback = this.callback;
-        if (callback == null) {
-            return;
-        }
-        callback.onAudioDeviceChanged(selectedAudioDevice, availableAudioDevices);
     }
 
     private boolean selfManaged() {
@@ -503,8 +497,17 @@ public class CallIntegration extends Connection {
 
     public static boolean selfManaged(final Context context) {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && Build.VERSION.SDK_INT < 35
                 && hasSystemFeature(context)
-                && !BROKEN_DEVICE_MODELS.contains(Build.DEVICE);
+                && isDeviceModelSupported();
+    }
+
+    private static boolean isDeviceModelSupported() {
+        final String manufacturer = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R
+                && Arrays.asList("realme", "oppo", "oneplus").contains(manufacturer)) return false;
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S && "umidigi".equals(manufacturer)) return false;
+        return !BROKEN_DEVICE_MODELS.contains(Build.DEVICE) && !Build.MODEL.endsWith("(AppSupport)");
     }
 
     public static boolean hasSystemFeature(final Context context) {
@@ -523,17 +526,20 @@ public class CallIntegration extends Connection {
     public void setInitialAudioDevice(final AudioDevice audioDevice) {
         Log.d(Config.LOGTAG, "setInitialAudioDevice(" + audioDevice + ")");
         this.initialAudioDevice = audioDevice;
+    }
+
+    public void startAudioRouting() {
+        if (!audioRoutingRequested.compareAndSet(false, true)) return;
         if (selfManaged()) {
-            // once the 'CallIntegration' gets added to the system we receive calls to update audio
-            // state
+            configureInitialAudioDevice(getAudioDevices());
             return;
         }
         final var audioManager = requireAppRtcAudioManager();
-        audioManager.executeOnMain(
-                () ->
-                        this.onAudioDeviceChanged(
-                                audioManager.getSelectedAudioDevice(),
-                                audioManager.getAudioDevices()));
+        audioManager.executeOnMain(() -> {
+            if (getState() == STATE_DISCONNECTED || isDestroyed()) return;
+            audioManager.start(this::onAudioDeviceChanged);
+            onAudioDeviceChanged(audioManager.getSelectedAudioDevice(), audioManager.getAudioDevices());
+        });
     }
 
     private void destroyCallIntegration() {

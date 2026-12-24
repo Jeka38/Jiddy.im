@@ -37,7 +37,17 @@ public class Presences {
 
     public void updatePresence(String resource, Presence presence) {
         synchronized (this.presences) {
+            // A room nickname may coincide with a real, directly addressable resource.
+            final Presence existing = this.presences.get(resource);
+            if (presence.isFromMuc() && existing != null && !existing.isFromMuc()) return;
             this.presences.put(resource, presence);
+        }
+    }
+
+    public void removeMucPresence(String nickname) {
+        synchronized (this.presences) {
+            final Presence existing = this.presences.get(nickname);
+            if (existing != null && existing.isFromMuc()) this.presences.remove(nickname);
         }
     }
 

@@ -286,7 +286,7 @@ public class AppRTCAudioManager {
      */
     @Deprecated
     private boolean hasWiredHeadset() {
-        final AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_ALL);
+        final AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
         for (AudioDeviceInfo device : devices) {
             final int type = device.getType();
             if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET) {
@@ -459,7 +459,8 @@ public class AppRTCAudioManager {
         ContextCompat.getMainExecutor(apprtcContext).execute(runnable);
     }
 
-    public void startRingBack() {
+    public synchronized void startRingBack() {
+        if (ringBackFuture != null && !ringBackFuture.isDone()) return;
         this.ringBackFuture =
                 JingleConnectionManager.SCHEDULED_EXECUTOR_SERVICE.scheduleAtFixedRate(
                         () -> {
@@ -474,7 +475,7 @@ public class AppRTCAudioManager {
                         TimeUnit.SECONDS);
     }
 
-    public void stopRingBack() {
+    public synchronized void stopRingBack() {
         final var future = this.ringBackFuture;
         if (future == null || future.isDone()) {
             return;

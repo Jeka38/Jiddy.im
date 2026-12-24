@@ -12,6 +12,23 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class PermissionUtils {
+    // Android 17 (API 37); the project still compiles against API 34.
+    public static final String ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+
+    public static List<String> rtpPermissions(final boolean withCamera) {
+        final var builder = new ImmutableList.Builder<String>();
+        if (Build.VERSION.SDK_INT >= 37) {
+            builder.add(ACCESS_LOCAL_NETWORK);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.add(Manifest.permission.BLUETOOTH_CONNECT);
+        }
+        if (withCamera) {
+            builder.add(Manifest.permission.CAMERA);
+        }
+        builder.add(Manifest.permission.RECORD_AUDIO);
+        return builder.build();
+    }
 
     public static boolean allGranted(int[] grantResults) {
         for (int grantResult : grantResults) {
@@ -76,11 +93,14 @@ public class PermissionUtils {
         }
     }
 
-    public static PermissionResult removeBluetoothConnect(
+    public static PermissionResult removeOptionalRtpPermissions(
             final String[] inPermissions, final int[] inGrantResults) {
         final List<String> outPermissions = new ArrayList<>();
         final List<Integer> outGrantResults = new ArrayList<>();
         for (int i = 0; i < Math.min(inPermissions.length, inGrantResults.length); ++i) {
+            if (Build.VERSION.SDK_INT >= 37 && ACCESS_LOCAL_NETWORK.equals(inPermissions[i])) {
+                continue;
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (inPermissions[i].equals(Manifest.permission.BLUETOOTH_CONNECT)) {
                     continue;

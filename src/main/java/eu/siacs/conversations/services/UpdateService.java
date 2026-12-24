@@ -256,6 +256,11 @@ public class UpdateService {
             intent.putExtra(UpdaterActivity.EXTRA_CHANGELOG, update.changelog);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            service.startActivity(intent);
+        } catch (final RuntimeException e) {
+            Log.d(Config.LOGTAG, TAG + ": could not open the update dialog: " + e.getMessage());
+        }
         final PendingIntent pendingIntent = PendingIntent.getActivity(
                 service,
                 0,

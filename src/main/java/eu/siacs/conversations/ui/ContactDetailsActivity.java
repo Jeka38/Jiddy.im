@@ -89,6 +89,7 @@ import eu.siacs.conversations.ui.interfaces.OnMediaLoaded;
 import eu.siacs.conversations.ui.util.Attachment;
 import eu.siacs.conversations.ui.util.AvatarWorkerTask;
 import eu.siacs.conversations.ui.util.CallManager;
+import eu.siacs.conversations.utils.PermissionUtils;
 import eu.siacs.conversations.ui.util.GridManager;
 import eu.siacs.conversations.ui.util.JidDialog;
 import eu.siacs.conversations.ui.util.ShareUtil;
@@ -368,6 +369,17 @@ public class ContactDetailsActivity extends OmemoActivity implements OnAccountUp
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String permissions[], @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ConversationFragment.REQUEST_START_AUDIO_CALL
+                || requestCode == ConversationFragment.REQUEST_START_VIDEO_CALL) {
+            final var result = PermissionUtils.removeOptionalRtpPermissions(permissions, grantResults);
+            if (grantResults.length > 0 && PermissionUtils.allGranted(result.grantResults)
+                    && xmppConnectionServiceBound && mConversation != null) {
+                CallManager.triggerRtpSession(requestCode == ConversationFragment.REQUEST_START_VIDEO_CALL
+                        ? RtpSessionActivity.ACTION_MAKE_VIDEO_CALL : RtpSessionActivity.ACTION_MAKE_VOICE_CALL,
+                        this, mConversation);
+            }
+            return;
+        }
         if (grantResults.length > 0)
             if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 if (requestCode == REQUEST_SYNC_CONTACTS && xmppConnectionServiceBound) {

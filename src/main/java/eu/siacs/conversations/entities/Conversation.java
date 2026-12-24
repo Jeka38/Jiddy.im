@@ -20,6 +20,7 @@ import android.telephony.PhoneNumberUtils;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.widget.AbsListView;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -92,6 +93,10 @@ import eu.siacs.conversations.ui.util.ShareUtil;
 import eu.siacs.conversations.databinding.CommandItemCardBinding;
 
 import eu.siacs.conversations.xml.Element;
+import eu.siacs.conversations.xml.XmlElementReader;
+import eu.siacs.conversations.xmpp.markup.MessageMarkup;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.xmpp.forms.Data;
 import eu.siacs.conversations.xmpp.forms.Option;
@@ -183,6 +188,7 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     static final String ATTRIBUTE_MODERATED = "moderated";
     static final String ATTRIBUTE_NON_ANONYMOUS = "non_anonymous";
     private static final String ATTRIBUTE_NEXT_MESSAGE = "next_message";
+    private static final String ATTRIBUTE_NEXT_MARKUP = "next_markup";
     private static final String ATTRIBUTE_NEXT_MESSAGE_TIMESTAMP = "next_message_timestamp";
     private static final String ATTRIBUTE_CRYPTO_TARGETS = "crypto_targets";
     private static final String ATTRIBUTE_NEXT_ENCRYPTION = "next_encryption";
@@ -196,7 +202,7 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     protected final ArrayList<Message> messages = new ArrayList<>();
     public AtomicBoolean messagesLoaded = new AtomicBoolean(true);
     protected Account account = null;
-    private String draftMessage;
+    private CharSequence draftMessage;
     private String name;
     private String contactUuid;
     private String accountUuid;
@@ -1359,11 +1365,11 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
         return getLatestDisplayableMessageTime();
     }
 
-    public String getDraftMessage() {
+    public CharSequence getDraftMessage() {
         return draftMessage;
     }
 
-    public void setDraftMessage(String draftMessage) {
+    public void setDraftMessage(CharSequence draftMessage) {
         this.draftMessage = draftMessage;
     }
 
@@ -1766,10 +1772,29 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
         return Math.max(getCreated(), getLastClearHistory().getTimestamp());
     }
 
-    public boolean setNextMessage(final String input) {
-        final String message = input == null || input.trim().isEmpty() ? null : input;
-        boolean changed = !getNextMessage().equals(message);
-        this.setAttribute(ATTRIBUTE_NEXT_MESSAGE, message);
+    public CharSequence getNextMessageForEditing() {
+        String text = getNextMessage();
+        String xml = getAttribute(ATTRIBUTE_NEXT_MARKUP);
+        if (xml == null || text.isEmpty()) return text;
+        try {
+            Element markup = XmlElementReader.read(xml.getBytes(StandardCharsets.UTF_8));
+            var editor = new SpannableStringBuilder(text);
+            MarkupSpan.apply(editor, MessageMarkup.parse(markup), true);
+            return editor;
+        } catch (IOException | IllegalArgumentException e) {
+            return text;
+        }
+    }
+
+    public boolean setNextMessage(final CharSequence input) {
+        final String message = input == null || input.toString().trim().isEmpty() ? null : input.toString();
+        String markup = null;
+        if (message != null && input instanceof Spanned) {
+            var marks = MarkupSpan.collect((Spanned) input);
+            if (!marks.isEmpty()) markup = MessageMarkup.build(marks).toString();
+        }
+        boolean changed = setAttribute(ATTRIBUTE_NEXT_MESSAGE, message);
+        changed |= setAttribute(ATTRIBUTE_NEXT_MARKUP, markup);
         if (changed) {
             this.setAttribute(ATTRIBUTE_NEXT_MESSAGE_TIMESTAMP, message == null ? 0 : System.currentTimeMillis());
         }

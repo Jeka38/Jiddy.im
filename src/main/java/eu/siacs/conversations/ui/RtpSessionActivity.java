@@ -422,16 +422,7 @@ public class RtpSessionActivity extends XmppActivity
     }
 
     private List<String> permissions(final Set<Media> media) {
-        final ImmutableList.Builder<String> permissions = ImmutableList.builder();
-        if (media.contains(Media.VIDEO)) {
-            permissions.add(Manifest.permission.CAMERA).add(Manifest.permission.RECORD_AUDIO);
-        } else {
-            permissions.add(Manifest.permission.RECORD_AUDIO);
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            permissions.add(Manifest.permission.BLUETOOTH_CONNECT);
-        }
-        return permissions.build();
+        return PermissionUtils.rtpPermissions(media.contains(Media.VIDEO));
     }
 
     private void acceptCall() {
@@ -515,41 +506,26 @@ public class RtpSessionActivity extends XmppActivity
     public void onNewIntent(final Intent intent) {
         Log.d(Config.LOGTAG, this.getClass().getName() + ".onNewIntent()");
         super.onNewIntent(intent);
+        if (intent == null) return;
         setIntent(intent);
-        if (xmppConnectionService == null) {
-            Log.d(
-                    Config.LOGTAG,
-                    "RtpSessionActivity: background service wasn't bound in onNewIntent()");
-            return;
-        }
-        final Account account = extractAccount(intent);
-        final String action = intent.getAction();
-        final Jid with = Jid.ofEscaped(intent.getStringExtra(EXTRA_WITH));
-        final String sessionId = intent.getStringExtra(EXTRA_SESSION_ID);
-        if (sessionId != null) {
-            Log.d(Config.LOGTAG, "reinitializing from onNewIntent()");
-            if (initializeActivityWithRunningRtpSession(account, with, sessionId)) {
-                return;
-            }
-            if (ACTION_ACCEPT_CALL.equals(intent.getAction())) {
-                Log.d(Config.LOGTAG, "accepting call from onNewIntent()");
-                requestPermissionsAndAcceptCall();
-                resetIntent(intent.getExtras());
-            }
-        } else if (asList(ACTION_MAKE_VIDEO_CALL, ACTION_MAKE_VOICE_CALL).contains(action)) {
-            proposeJingleRtpSession(account, with, actionToMedia(action));
-            setWith(account.getRoster().getContact(with), null);
-        } else {
-            throw new IllegalStateException("received onNewIntent without sessionId");
-        }
+        if (xmppConnectionService != null) initializeWithIntent(intent);
     }
 
     @Override
     protected void onBackendConnected() {
         final Intent intent = getIntent();
+        if (intent != null) initializeWithIntent(intent);
+    }
+
+    private void initializeWithIntent(@NonNull final Intent intent) {
         final String action = intent.getAction();
         final Account account = extractAccount(intent);
-        final Jid with = Jid.ofEscaped(intent.getStringExtra(EXTRA_WITH));
+        final String extraWith = intent.getStringExtra(EXTRA_WITH);
+        if (account == null || extraWith == null || extraWith.isEmpty()) {
+            finish();
+            return;
+        }
+        final Jid with = Jid.ofEscaped(extraWith);
         final String sessionId = intent.getStringExtra(EXTRA_SESSION_ID);
         if (sessionId != null) {
             if (initializeActivityWithRunningRtpSession(account, with, sessionId)) {
@@ -560,9 +536,6 @@ public class RtpSessionActivity extends XmppActivity
                 requestPermissionsAndAcceptCall();
                 resetIntent(intent.getExtras());
             }
-        } else if (asList(ACTION_MAKE_VIDEO_CALL, ACTION_MAKE_VOICE_CALL).contains(action)) {
-            proposeJingleRtpSession(account, with, actionToMedia(action));
-            setWith(account.getRoster().getContact(with), null);
         } else if (Intent.ACTION_VIEW.equals(action)) {
             final String proposedSessionId = intent.getStringExtra(EXTRA_PROPOSED_SESSION_ID);
             final JingleConnectionManager.TerminatedRtpSession terminatedRtpSession =
@@ -622,25 +595,12 @@ public class RtpSessionActivity extends XmppActivity
         }
     }
 
-    private void proposeJingleRtpSession(
-            final Account account, final Jid with, final Set<Media> media) {
-        if (with.isBareJid()) {
-            xmppConnectionService
-                    .getJingleConnectionManager()
-                    .proposeJingleRtpSession(account, with, media);
-        } else {
-            throw new IllegalStateException(
-                    "We should not be initializing direct calls from the RtpSessionActivity. Go through CallIntegrationConnectionService.placeCall instead!");
-        }
-        putScreenInCallMode(media);
-    }
-
     @Override
     public void onRequestPermissionsResult(
             int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         final PermissionUtils.PermissionResult permissionResult =
-                PermissionUtils.removeBluetoothConnect(permissions, grantResults);
+                PermissionUtils.removeOptionalRtpPermissions(permissions, grantResults);
         if (PermissionUtils.allGranted(permissionResult.grantResults)) {
             if (requestCode == REQUEST_ACCEPT_CALL) {
                 acceptCall();

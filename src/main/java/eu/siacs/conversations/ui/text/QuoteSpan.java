@@ -26,11 +26,11 @@ import eu.siacs.conversations.R;
 import eu.siacs.conversations.ui.util.StyledAttributes;
 
 /**
- * Renders a XEP-0393 quotation as soft tinted cards with rounded accent bars. Each nesting level
+ * Renders a XEP-0394 quotation as soft tinted cards with rounded accent bars. Each nesting level
  * adds an indented card, so a quote-in-quote is visible as a card inside the outer card.
  *
  * <p>The body keeps its literal {@code > } markers; only the rendering removes them. The same span
- * is used for messages (created by {@link eu.siacs.conversations.entities.StylingSpan}) and for the
+ * is used for messages and for the
  * reply preview (created by the adapter), so both look identical.
  */
 public class QuoteSpan implements LeadingMarginSpan, LineBackgroundSpan, LineHeightSpan.WithDensity {

@@ -16,12 +16,16 @@ import org.webrtc.PeerConnection;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 public final class IceServers {
 
+    // WebRTC 129's IceServer.equals() dereferences nullable TLS option lists.
+    private record ServerKey(String uri, String username, String password) {}
+
     public static List<PeerConnection.IceServer> parse(final IqPacket response) {
-        ImmutableList.Builder<PeerConnection.IceServer> listBuilder = new ImmutableList.Builder<>();
+        final var servers = new LinkedHashMap<ServerKey, PeerConnection.IceServer>();
         if (response.getType() == IqPacket.TYPE.RESULT) {
             final Element services =
                     response.findChild("services", Namespace.EXTERNAL_SERVICE_DISCOVERY);
@@ -87,12 +91,12 @@ public final class IceServers {
                         }
                         final PeerConnection.IceServer iceServer =
                                 iceServerBuilder.createIceServer();
-                        Log.w(Config.LOGTAG, "discovered ICE Server: " + iceServer);
-                        listBuilder.add(iceServer);
+                        servers.putIfAbsent(new ServerKey(uri, iceServer.username, iceServer.password), iceServer);
                     }
                 }
             }
         }
-        return listBuilder.build();
+        Log.d(Config.LOGTAG, "discovered " + servers.size() + " ICE servers");
+        return ImmutableList.copyOf(servers.values());
     }
 }

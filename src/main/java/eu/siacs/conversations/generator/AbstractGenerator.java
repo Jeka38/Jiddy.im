@@ -42,9 +42,6 @@ public abstract class AbstractGenerator {
             "jabber:iq:version",
             "http://jabber.org/protocol/chatstates",
             Namespace.ROSTERX,
-            "urn:xmpp:styling:0",
-            // XEP-0394: we write and read <markup/> (this is what carries code blocks and the
-            // emphasis we do not strip from the body any more), so it has to be advertised.
             Namespace.MARKUP,
             // XEP-0359: we generate stable origin-ids and consume server/MUC stanza-ids.
             Namespace.STANZA_IDS,

@@ -18,6 +18,7 @@ import com.google.common.collect.Collections2;
 import com.google.common.collect.ImmutableMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
 import com.google.common.util.concurrent.FutureCallback;
@@ -262,10 +263,13 @@ public class JingleRtpConnection extends AbstractJingleConnection
         webRTCWrapper.close();
         final State target = reasonToState(wrapper.reason);
         transitionOrThrow(target);
-        writeLogMessage(target);
-        if (previous == State.PROPOSED || previous == State.SESSION_INITIALIZED) {
+        if (!isMuji() && isResponder()
+                && (previous == State.PROPOSED || previous == State.SESSION_INITIALIZED)) {
+            message.markUnread();
             xmppConnectionService.getNotificationService().cancelIncomingCallNotification();
+            xmppConnectionService.getNotificationService().pushMissedCallNow(message);
         }
+        writeLogMessage(target);
         finish();
     }
 
@@ -505,13 +509,18 @@ public class JingleRtpConnection extends AbstractJingleConnection
     }
 
     private void receiveContentAccept(final RtpContentMap receivedContentAccept) {
-        final IceUdpTransportInfo.Setup peerDtlsSetup = getPeerDtlsSetup();
-        final RtpContentMap modifiedContentMap =
-                getRemoteContentMap().addContent(receivedContentAccept, peerDtlsSetup);
-
+        final RtpContentMap modifiedContentMap;
+        final SessionDescription answer;
+        try {
+            final IceUdpTransportInfo.Setup peerDtlsSetup = getPeerDtlsSetup();
+            modifiedContentMap = getRemoteContentMap().addContent(receivedContentAccept, peerDtlsSetup);
+            answer = SessionDescription.of(modifiedContentMap, isResponder());
+        } catch (final RuntimeException e) {
+            webRTCWrapper.close();
+            sendSessionTerminate(Reason.FAILED_APPLICATION, e.getMessage());
+            return;
+        }
         setRemoteContentMap(modifiedContentMap);
-
-        final SessionDescription answer = SessionDescription.of(modifiedContentMap, isResponder());
 
         final org.webrtc.SessionDescription sdp =
                 new org.webrtc.SessionDescription(
@@ -544,9 +553,15 @@ public class JingleRtpConnection extends AbstractJingleConnection
             terminateWithOutOfOrder(jinglePacket);
             return;
         }
-        final Map<String, Content.Senders> modification =
-                Maps.transformEntries(
-                        jinglePacket.getJingleContents(), (key, value) -> value.getSenders());
+        final Map<String, Content.Senders> modification;
+        try {
+            modification = ImmutableMap.copyOf(Maps.transformEntries(
+                    jinglePacket.getJingleContents(), (key, value) -> value.getSenders()));
+        } catch (final RuntimeException e) {
+            webRTCWrapper.close();
+            sendSessionTerminate(Reason.FAILED_APPLICATION, e.getMessage());
+            return;
+        }
         final boolean isInitiator = isInitiator();
         final RtpContentMap currentOutgoing = this.outgoingContentAdd;
         final RtpContentMap remoteContentMap = this.getRemoteContentMap();
@@ -914,7 +929,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
                             + ": sending content-accept "
                             + ContentAddition.summary(contentAcceptMap));
 
-            addIceCandidatesFromBlackLog();
+            drainPendingIceCandidates();
 
             modifyLocalContentMap(rtpContentMap);
             final ListenableFuture<RtpContentMap> future =
@@ -1389,6 +1404,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
             return;
         }
         processCandidates(contentMap.contents.entrySet());
+        drainPendingIceCandidates();
     }
 
     private void sendSessionAccept() {
@@ -1441,7 +1457,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
                         org.webrtc.SessionDescription.Type.OFFER, offer.toString());
         try {
             this.webRTCWrapper.setRemoteDescription(sdp).get();
-            addIceCandidatesFromBlackLog();
+            drainPendingIceCandidates();
             org.webrtc.SessionDescription webRTCSessionDescription =
                     this.webRTCWrapper.setLocalDescription(includeCandidates).get();
             prepareSessionAccept(webRTCSessionDescription, includeCandidates);
@@ -1471,13 +1487,15 @@ public class JingleRtpConnection extends AbstractJingleConnection
         sendSessionTerminate(Reason.ofThrowable(rootCause), rootCause.getMessage());
     }
 
-    private void addIceCandidatesFromBlackLog() {
-        Map.Entry<String, DescriptionTransport<RtpDescription, IceUdpTransportInfo>> foo;
-        while ((foo = this.pendingIceCandidates.poll()) != null) {
-            processCandidate(foo);
-            Log.d(
-                    Config.LOGTAG,
-                    id.account.getJid().asBareJid() + ": added candidate from back log");
+    private synchronized void drainPendingIceCandidates() {
+        final var remote = getRemoteContentMap();
+        if (remote == null) return;
+        // A later content-add may still need candidates for a different media section.
+        for (var iterator = pendingIceCandidates.iterator(); iterator.hasNext(); ) {
+            final var entry = iterator.next();
+            if (!remote.contents.containsKey(entry.getKey())) continue;
+            iterator.remove();
+            processCandidate(entry);
         }
     }
 
@@ -2422,6 +2440,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
     private void acceptCallFromProposed() {
         transitionOrThrow(State.PROCEED);
         xmppConnectionService.getNotificationService().cancelIncomingCallNotification();
+        this.callIntegration.startAudioRouting();
         this.sendJingleMessage("accept", id.account.getJid().asBareJid());
         this.sendJingleMessage("proceed");
     }
@@ -2490,6 +2509,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     private void acceptCallFromSessionInitialized() {
         xmppConnectionService.getNotificationService().cancelIncomingCallNotification();
+        this.callIntegration.startAudioRouting();
         sendSessionAccept();
     }
 
@@ -2535,6 +2555,9 @@ public class JingleRtpConnection extends AbstractJingleConnection
             MujiLog.log(xmppConnectionService.getFilesDir(), "PC " + newState);
         }
         this.stateHistory.add(newState);
+        if (!isMuji() && newState == PeerConnection.PeerConnectionState.CONNECTING) {
+            jingleConnectionManager.schedule(webRTCWrapper::logPendingIceChecks, 5, TimeUnit.SECONDS);
+        }
         if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
             this.sessionDuration.start();
             updateOngoingCallNotification();
@@ -2575,7 +2598,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
         this.webRTCWrapper.execute(this::renegotiate);
     }
 
-    private void renegotiate() {
+    private synchronized void renegotiate() {
         final SessionDescription sessionDescription;
         try {
             sessionDescription = setLocalSessionDescription();
@@ -2884,7 +2907,8 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     private void updateOngoingCallNotification() {
         final State state = this.state;
-        if (STATES_SHOWING_ONGOING_CALL.contains(state)) {
+        final boolean incoming = isResponder() && (state == State.PROPOSED || state == State.SESSION_INITIALIZED);
+        if (!incoming && STATES_SHOWING_ONGOING_CALL.contains(state)) {
             final boolean reconnecting;
             if (state == State.SESSION_ACCEPTED) {
                 reconnecting =

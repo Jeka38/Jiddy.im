@@ -1,0 +1,14 @@
+<resources>
+    <item name="markup_format" type="id" />
+    <string-array name="markup_options">
+        <item>Bold</item>
+        <item>Italic</item>
+        <item>Strikethrough</item>
+        <item>Inline code</item>
+        <item>Code block</item>
+        <item>@string/quote</item>
+        <item>Bulleted list</item>
+        <item>Numbered list</item>
+        <item>Clear formatting</item>
+    </string-array>
+</resources>

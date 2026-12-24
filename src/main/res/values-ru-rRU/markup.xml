@@ -1,0 +1,13 @@
+<resources>
+    <string-array name="markup_options">
+        <item>Жирный</item>
+        <item>Курсив</item>
+        <item>Зачёркнутый</item>
+        <item>Код в строке</item>
+        <item>Блок кода</item>
+        <item>@string/quote</item>
+        <item>Маркированный список</item>
+        <item>Нумерованный список</item>
+        <item>Очистить форматирование</item>
+    </string-array>
+</resources>
