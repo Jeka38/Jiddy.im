@@ -303,7 +303,9 @@ public class MucOptions {
                 users.remove(old);
                 if (old.nick != null && user.nick == null && old.getName().equals(user.getName())) user.nick = old.nick;
                 if (old.hats != null && user.hats == null) user.hats = old.hats;
-                if (old.avatar != null && user.avatar == null) user.avatar = old.avatar;
+                if (old.avatar != null && user.avatar == null
+                        && java.util.Objects.equals(old.realJid, user.realJid)
+                        && java.util.Objects.equals(old.occupantId, user.occupantId)) user.avatar = old.avatar;
             }
             boolean fullJidIsSelf = isOnline && user.getFullJid() != null && user.getFullJid().equals(self.getFullJid());
             if (!fullJidIsSelf) {
@@ -910,7 +912,7 @@ public class MucOptions {
         private Jid fullJid;
         protected String nick;
         private long pgpKeyId = 0;
-        protected Avatar avatar;
+        protected volatile Avatar avatar;
         private final MucOptions options;
         private ChatState chatState = Config.DEFAULT_CHAT_STATE;
         protected Set<Hat> hats;
@@ -1012,7 +1014,7 @@ public class MucOptions {
             }
         }
 
-        public boolean setAvatar(Avatar avatar) {
+        public synchronized boolean setAvatar(Avatar avatar) {
             if (this.avatar != null && this.avatar.equals(avatar)) {
                 return false;
             } else {
@@ -1021,29 +1023,34 @@ public class MucOptions {
             }
         }
 
+        // A known real JID has one avatar even when it is not on the visible contact list.
+        public Contact getAvatarContact() {
+            final Account account = options == null ? null : getAccount();
+            return realJid == null || account == null ? null : account.getRoster().getContact(realJid);
+        }
+
         public String getAvatar() {
-            if (avatar != null) {
-                return avatar.getFilename();
+            final Contact contact = getAvatarContact();
+            if (contact != null) {
+                return contact.isSelf() ? contact.getAccount().getAvatar() : contact.getAvatarFilename();
             }
-            Avatar avatar = realJid != null && getAccount() != null ? getAccount().getRoster().getContact(realJid).getAvatar() : null;
-            return avatar == null ? null : avatar.getFilename();
+            final Avatar current = this.avatar;
+            return current == null ? null : current.getFilename();
         }
 
         public Cid getAvatarCid() {
-            if (avatar != null) {
-                return avatar.cid();
-            }
-            Avatar avatar = realJid != null && getAccount() != null ? getAccount().getRoster().getContact(realJid).getAvatar() : null;
-            return avatar == null ? null : avatar.cid();
+            final Contact contact = getAvatarContact();
+            final Avatar current = contact == null ? this.avatar : contact.getAvatar();
+            return current == null ? null : current.cid();
         }
 
 
         public Account getAccount() {
-            return options.getAccount();
+            return options == null ? null : options.getAccount();
         }
 
         public Conversation getConversation() {
-            return options.getConversation();
+            return options == null ? null : options.getConversation();
         }
 
         public Jid getFullJid() {

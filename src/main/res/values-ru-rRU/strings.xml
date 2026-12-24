@@ -1023,6 +1023,9 @@
     <string name="vcard_profile">Профиль</string>
     <string name="vcard_view_profile">Посмотреть профиль</string>
     <string name="vcard_edit_profile">Изменить профиль</string>
+    <string name="vcard_refresh">Обновить vCard и аватар</string>
+    <string name="vcard_refresh_failed">Не удалось обновить vCard и аватар. Попробуйте позже.</string>
+    <string name="vcard_refreshed">vCard и аватар обновлены</string>
     <string name="vcard_tab_general">Общее</string>
     <string name="vcard_tab_work">Работа</string>
     <string name="vcard_tab_address">Адрес</string>

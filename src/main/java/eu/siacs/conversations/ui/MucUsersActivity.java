@@ -170,7 +170,7 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
         } else {
             items.addAll(sorted);
         }
-        userAdapter.submitList(items);
+        userAdapter.submitList(items, this::refreshVisibleAvatars);
     }
 
     private void addSection(List<Object> items, String key, int labelResId, List<MucOptions.User> users, boolean searching) {
@@ -474,10 +474,28 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        refreshVisibleAvatars();
+    }
+
+    private void refreshVisibleAvatars() {
+        // Avatar changes do not affect User.equals(), so DiffUtil can skip the row.
+        if (userAdapter == null || isDestroyed() || isFinishing()) return;
+        for (int i = 0; i < binding.list.getChildCount(); i++) {
+            final var holder = binding.list.getChildViewHolder(binding.list.getChildAt(i));
+            userAdapter.refreshAvatar(holder);
+        }
+    }
+
+    @Override
     public void onMucRosterUpdate() {
-        updateTabsVisibility();
-        updateFabVisibility();
-        loadAndSubmitUsers();
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            updateTabsVisibility();
+            updateFabVisibility();
+            loadAndSubmitUsers();
+        });
     }
 
     private void displayToast(final String msg) {

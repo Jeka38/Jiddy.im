@@ -1,6 +1,8 @@
 ### Changelog
 
 #### Version 1.0.21
+* show the same contact avatar in chats, group participant lists and profile details
+* refresh vCards and avatars from contact and group chat participant details
 * choose “All devices” for a voice or video call. Answering or declining on one device stops the others ringing
 * keep group chat nicknames out of the call device picker
 * use the Conversations call flow for voice and video calls, including direct calls to a specific device. Incoming calls switch audio when answered

@@ -327,6 +327,23 @@
                         android:textColor="?attr/colorAccent"
                         android:visibility="gone" />
 
+                    <ImageButton
+                        android:id="@+id/refresh_vcard"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/vcard_refresh"
+                        android:src="?attr/icon_refresh" />
+
+                    <ProgressBar
+                        android:id="@+id/vcard_progress"
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:padding="12dp"
+                        android:contentDescription="@string/vcard_refresh"
+                        android:visibility="gone" />
+
                 </LinearLayout>
 
                 <LinearLayout

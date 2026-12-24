@@ -110,19 +110,23 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
         if (avatar != null || cachedOnly) {
             return avatar;
         }
-        if (contact.getAvatarFilename() != null && QuickConversationsService.isQuicksy() && mXmppConnectionService.getPreferences().getBoolean(PREFER_XMPP_AVATAR, mXmppConnectionService.getResources().getBoolean(R.bool.prefer_xmpp_avatar))) {
-            avatar = mXmppConnectionService.getFileBackend().getAvatar(contact.getAvatarFilename(), size);
-        }
-        if (avatar == null && contact.getAvatarFilename() != null && mXmppConnectionService.getPreferences().getBoolean(PREFER_XMPP_AVATAR, mXmppConnectionService.getResources().getBoolean(R.bool.prefer_xmpp_avatar))) {
-            avatar = mXmppConnectionService.getFileBackend().getAvatar(contact.getAvatarFilename(), size);
+        final String filename = contact.getAvatarFilename();
+        final boolean preferXmpp = mXmppConnectionService.getPreferences().getBoolean(
+                PREFER_XMPP_AVATAR, mXmppConnectionService.getResources().getBoolean(R.bool.prefer_xmpp_avatar));
+        if (filename != null && preferXmpp) {
+            avatar = mXmppConnectionService.getFileBackend().getAvatar(filename, size);
         }
         if (avatar == null && contact.getProfilePhoto() != null) {
-            avatar = new BitmapDrawable(mXmppConnectionService.getFileBackend().cropCenterSquare(Uri.parse(contact.getProfilePhoto()), size));
+            final Bitmap photo = mXmppConnectionService.getFileBackend().cropCenterSquare(Uri.parse(contact.getProfilePhoto()), size);
+            if (photo != null) avatar = new BitmapDrawable(photo);
+        }
+        if (avatar == null && filename != null && !preferXmpp) {
+            avatar = mXmppConnectionService.getFileBackend().getAvatar(filename, size);
         }
         if (avatar == null) {
-            avatar = get(contact.getDisplayName(), contact.getJid().asBareJid().toString(), size, false);
+            return get(contact.getDisplayName(), contact.getJid().asBareJid().toString(), size, false);
         }
-        if (avatar != null) this.mXmppConnectionService.getDrawableCache().put(KEY, avatar);
+        this.mXmppConnectionService.getDrawableCache().put(KEY, avatar);
         return avatar;
     }
 
@@ -205,35 +209,31 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
         return bitmap;
     }
 
-    public Drawable get(final MucOptions.User user, final int size, boolean cachedOnly) {
-        Contact c = user.getContact();
-        if (c != null && (c.getProfilePhoto() != null || c.getAvatarFilename() != null || user.getAvatar() == null)) {
-            return get(c, size, cachedOnly);
-        } else {
-            return getImpl(user, size, cachedOnly);
-        }
-    }
-
-    private Drawable getImpl(final MucOptions.User user, final int size, boolean cachedOnly) {
+    public Drawable get(final MucOptions.User participant, final int size, boolean cachedOnly) {
+        final MucOptions.User user = currentParticipant(participant);
+        final Contact contact = user.getAvatarContact();
+        if (contact != null) return get(contact, size, cachedOnly);
+        if (user.getAccount() == null) return get(user.getNick(), null, size, cachedOnly);
         final String KEY = key(user, size);
         Drawable avatar = this.mXmppConnectionService.getDrawableCache().get(KEY);
         if (avatar != null || cachedOnly) {
             return avatar;
         }
-        if (user.getAvatar() != null) {
-            avatar = mXmppConnectionService.getFileBackend().getAvatar(user.getAvatar(), size);
-        }
+        avatar = mXmppConnectionService.getFileBackend().getAvatar(user.getAvatar(), size);
         if (avatar == null) {
-            Contact contact = user.getContact();
-            if (contact != null) {
-                avatar = get(contact, size, false);
-            } else {
-                String seed = user.getRealJid() != null ? user.getRealJid().asBareJid().toString() : null;
-                avatar = get(user.getNick(), seed, size, false);
-            }
+            return get(user.getNick(), null, size, false);
         }
         this.mXmppConnectionService.getDrawableCache().put(KEY, avatar);
         return avatar;
+    }
+
+    // Lists and old messages may still reference the user before a presence update.
+    private static MucOptions.User currentParticipant(final MucOptions.User user) {
+        if (user.getRealJid() != null || user.getFullJid() == null || user.getConversation() == null) return user;
+        final MucOptions options = user.getConversation().getMucOptions();
+        final MucOptions.User current = user.getOccupantId() == null
+                ? options.findUserByFullJid(user.getFullJid()) : options.findUserByOccupantId(user.getOccupantId());
+        return current == null || current.getRealJid() != null ? user : current;
     }
 
     public void clear(Contact contact) {
@@ -261,6 +261,8 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
                 '\0' +
                 emptyOnNull(contact.getJid()) +
                 '\0' +
+                contact.getAvatarFilename() + '\0' +
+                contact.getProfilePhoto() + '\0' +
                 size;
     }
 
@@ -276,6 +278,7 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
                 '\0' +
                 emptyOnNull(user.getRealJid()) +
                 '\0' +
+                user.getOccupantId() + '\0' + user.getAvatar() + '\0' +
                 size;
     }
 
@@ -313,8 +316,7 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
     }
 
     private MucOptions getMucOptions(Conversation conversation) {
-        Conversation main = mXmppConnectionService.findFirstMuc(conversation.getJid());
-        return main != null ? main.getMucOptions() : conversation.getMucOptions();
+        return mXmppConnectionService.findArchiveConversation(conversation).getMucOptions();
     }
 
     public Drawable get(Conversation conversation, int size, boolean cachedOnly) {
@@ -540,14 +542,21 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
                 final Jid trueCounterpart = message.getTrueCounterpart();
                 final MucOptions mucOptions = getMucOptions((Conversation) conversation);
                 MucOptions.User user;
-                if (trueCounterpart != null) {
-                    user = mucOptions.findOrCreateUserByRealJid(trueCounterpart, message.getCounterpart());
+                final Account account = conversation.getAccount();
+                if (trueCounterpart != null && account != null && message.getModerated() == null) {
+                    return get(account.getRoster().getContact(trueCounterpart), size, cachedOnly);
                 } else {
-                    user = mucOptions.findUserByFullJid(message.getCounterpart());
+                    final String occupantId = message.getOccupantId();
+                    user = mucOptions.findUserByOccupantId(occupantId);
+                    if (user == null) {
+                        user = mucOptions.findUserByFullJid(message.getCounterpart());
+                        if (user != null && occupantId != null && user.getOccupantId() != null
+                                && !occupantId.equals(user.getOccupantId())) user = null;
+                    }
                 }
                 if (message.getModerated() != null) user = null;
                 if (user != null) {
-                    return getImpl(user, size, cachedOnly);
+                    return get(user, size, cachedOnly);
                 }
             } else if (c != null) {
                 return get(c, size, cachedOnly);
@@ -569,6 +578,7 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
     }
 
     public void clear(MucOptions.User user) {
+        if (user.getAccount() == null) return;
         synchronized (this.sizes) {
             for (Integer size : sizes) {
                 this.mXmppConnectionService.getDrawableCache().remove(key(user, size));
@@ -580,7 +590,7 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
         synchronized (this.sizes) {
             this.sizes.add(size);
         }
-        return PREFIX_ACCOUNT + "_" + account.getUuid() + "_"
+        return PREFIX_ACCOUNT + "_" + account.getUuid() + "_" + account.getAvatar() + "_"
                 + String.valueOf(size);
     }
 
@@ -638,31 +648,24 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
     }
 
     private boolean drawTile(Canvas canvas, MucOptions.User user, int left, int top, int right, int bottom) {
-        Contact contact = user.getContact();
-        if (contact != null) {
-            Uri uri = null;
-            if (contact.getAvatarFilename() != null && QuickConversationsService.isQuicksy() && mXmppConnectionService.getPreferences().getBoolean(PREFER_XMPP_AVATAR, mXmppConnectionService.getResources().getBoolean(R.bool.prefer_xmpp_avatar))) {
-                uri = mXmppConnectionService.getFileBackend().getAvatarUri(contact.getAvatarFilename());
-            } else if (contact.getAvatarFilename() != null && mXmppConnectionService.getPreferences().getBoolean(PREFER_XMPP_AVATAR, mXmppConnectionService.getResources().getBoolean(R.bool.prefer_xmpp_avatar))) {
-                uri = mXmppConnectionService.getFileBackend().getAvatarUri(contact.getAvatarFilename());
-            } else if (contact.getProfilePhoto() != null) {
-                uri = Uri.parse(contact.getProfilePhoto());
-            }
-            if (drawTile(canvas, uri, left, top, right, bottom)) {
-                return true;
-            }
-        } else if (user.getAvatar() != null) {
-            Uri uri = mXmppConnectionService.getFileBackend().getAvatarUri(user.getAvatar());
-            if (drawTile(canvas, uri, left, top, right, bottom)) {
-                return true;
-            }
+        user = currentParticipant(user);
+        final Contact contact = user.getAvatarContact();
+        if (contact != null && contact.isSelf()) {
+            return drawTile(canvas, contact.getAccount(), left, top, right, bottom);
         }
+        final String filename = user.getAvatar();
+        final boolean preferXmpp = mXmppConnectionService.getPreferences().getBoolean(
+                PREFER_XMPP_AVATAR, mXmppConnectionService.getResources().getBoolean(R.bool.prefer_xmpp_avatar));
+        final Uri xmpp = filename == null ? null : mXmppConnectionService.getFileBackend().getAvatarUri(filename);
+        final Uri phone = contact == null || contact.getProfilePhoto() == null ? null : Uri.parse(contact.getProfilePhoto());
+        if (drawTile(canvas, preferXmpp ? xmpp : phone, left, top, right, bottom)
+                || drawTile(canvas, preferXmpp ? phone : xmpp, left, top, right, bottom)) return true;
         if (contact != null) {
             String seed = contact.getJid().asBareJid().toString();
             drawTile(canvas, contact.getDisplayName(), seed, left, top, right, bottom);
         } else {
             String seed = user.getRealJid() == null ? null : user.getRealJid().asBareJid().toString();
-            drawTile(canvas, user.getName(), seed, left, top, right, bottom);
+            drawTile(canvas, user.getNick(), seed, left, top, right, bottom);
         }
         return true;
     }

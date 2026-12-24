@@ -85,7 +85,7 @@ public class Contact implements ListItem, Blockable {
 
     private final Presences presences = new Presences();
     protected Account account;
-    protected Avatar avatar;
+    protected volatile Avatar avatar;
 
     private boolean mActive = false;
     private long mLastseen = 0;
@@ -94,7 +94,7 @@ public class Contact implements ListItem, Blockable {
     private RtpCapability.Capability rtpCapability;
 
     public Contact(Contact other) {
-        this(null, other.systemName, other.serverName, other.presenceName, other.jid, other.subscription, other.photoUri, other.systemAccount, other.keys == null ? null : other.keys.toString(), other.getAvatar() == null ? null : other.getAvatar().sha1sum, other.mLastseen, other.mLastPresence, other.groups == null ? null : other.groups.toString(), other.rtpCapability);
+        this(null, other.systemName, other.serverName, other.presenceName, other.jid, other.subscription, other.photoUri, other.systemAccount, other.keys == null ? null : other.keys.toString(), other.getAvatarFilename(), other.mLastseen, other.mLastPresence, other.groups == null ? null : other.groups.toString(), other.rtpCapability);
         setAccount(other.getAccount());
     }
 
@@ -294,7 +294,7 @@ public class Contact implements ListItem, Blockable {
             values.put(SYSTEMACCOUNT, systemAccount != null ? systemAccount.toString() : null);
             values.put(PHOTOURI, photoUri);
             values.put(KEYS, keys.toString());
-            values.put(AVATAR, avatar == null ? null : avatar.getFilename());
+            values.put(AVATAR, getAvatarFilename());
             values.put(LAST_PRESENCE, mLastPresence);
             values.put(LAST_TIME, mLastseen);
             values.put(GROUPS, groups.toString());
@@ -608,18 +608,35 @@ public class Contact implements ListItem, Blockable {
         setAvatar(avatar, false);
     }
 
-    public void setAvatar(Avatar avatar, boolean previouslyOmittedPepFetch) {
+    public synchronized void setAvatar(Avatar avatar, boolean previouslyOmittedPepFetch) {
         if (this.avatar != null && this.avatar.equals(avatar)) {
+            // Restored hashes default to VCARD. Remember a matching PEP announcement too.
+            if (avatar.origin == Avatar.Origin.PEP && this.avatar.origin != Avatar.Origin.PEP) {
+                this.avatar = avatar;
+            }
             return;
         }
-        if (!previouslyOmittedPepFetch && this.avatar != null && this.avatar.origin == Avatar.Origin.PEP && avatar.origin == Avatar.Origin.VCARD) {
+        if (this.avatar != null && avatar != null && avatar.owner != null && avatar.owner.isFullJid()
+                && (this.avatar.owner == null || this.avatar.owner.isBareJid())) {
+            // Room presence can fill a missing avatar, but cannot replace a direct profile photo.
+            return;
+        }
+        if (!previouslyOmittedPepFetch && this.avatar != null && this.avatar.origin == Avatar.Origin.PEP && avatar != null && avatar.origin == Avatar.Origin.VCARD) {
             return;
         }
         this.avatar = avatar;
     }
 
+    /** Only for a manual refresh after checking the current PEP metadata. */
+    public synchronized boolean replaceAvatarIfUnchanged(Avatar previous, Avatar replacement) {
+        if (avatar != previous) return false;
+        avatar = replacement;
+        return true;
+    }
+
     public String getAvatarFilename() {
-        return avatar == null ? null : avatar.getFilename();
+        final Avatar current = avatar;
+        return current == null ? null : current.getFilename();
     }
 
     public Avatar getAvatar() {
@@ -848,7 +865,7 @@ public class Contact implements ListItem, Blockable {
     }
 
     public boolean hasAvatarOrPresenceName() {
-        return (avatar != null && avatar.getFilename() != null) || presenceName != null;
+        return getAvatarFilename() != null || presenceName != null;
     }
 
     public boolean refreshRtpCapability() {

@@ -4,6 +4,7 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.widget.Toolbar;
@@ -12,7 +13,6 @@ import androidx.databinding.DataBindingUtil;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.databinding.ActivityMucContactDetailsBinding;
 import eu.siacs.conversations.entities.Account;
-import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.MucOptions;
 import eu.siacs.conversations.services.XmppConnectionService;
@@ -62,6 +62,7 @@ public class ConferenceContactDetailsActivity extends XmppActivity implements Xm
             }
         }
         this.binding = DataBindingUtil.setContentView(this, R.layout.activity_muc_contact_details);
+        binding.refreshVcard.setOnClickListener(v -> loadVCard(true));
         setSupportActionBar((Toolbar) binding.toolbar.getRoot());
         configureActionBar(getSupportActionBar());
     }
@@ -80,33 +81,38 @@ public class ConferenceContactDetailsActivity extends XmppActivity implements Xm
         }
     }
 
-    private String vcardRequestedFor = null;
+    private int vcardRequest;
 
-    private void loadVCard() {
-        if (account == null || user == null) {
+    private void loadVCard(final boolean manual) {
+        if (account == null || user == null || xmppConnectionService == null) {
+            if (manual) Toast.makeText(this, R.string.vcard_refresh_failed, Toast.LENGTH_SHORT).show();
             return;
         }
-        if (user.getFullJid() != null && user.getFullJid().toEscapedString().equals(vcardRequestedFor)) {
-            return;
-        }
-        vcardRequestedFor = user.getFullJid() == null ? null : user.getFullJid().toEscapedString();
-        // The card lives on the participant's real JID. Rooms that hide it (anonymous /
-        // non-anonymous without whois) leave us with only nick@room, which has no card: in that
-        // case the section stays hidden instead of showing an empty/duplicate entry.
-        final Jid nicJid = user.getFullJid() != null ? user.getFullJid() : contactJid;
-        final Jid realJid = user.getRealJid() != null ? user.getRealJid() : user.getRealFullJid();
-        if (nicJid == null) {
-            return;
-        }
-        xmppConnectionService.fetchMucUserVCard(account, nicJid, realJid, vcard -> {
-            if (vcard == null || vcard.isEmpty()) {
-                return;
+        final int request = ++vcardRequest;
+        binding.profile.setVisibility(View.VISIBLE);
+        binding.refreshVcard.setVisibility(manual ? View.GONE : View.VISIBLE);
+        binding.vcardProgress.setVisibility(manual ? View.VISIBLE : View.GONE);
+        final XmppConnectionService.VCardCallback callback = card -> runOnUiThread(() -> {
+            if (request != vcardRequest || isFinishing() || isDestroyed()) return;
+            binding.vcardProgress.setVisibility(View.GONE);
+            binding.refreshVcard.setVisibility(View.VISIBLE);
+            if (card != null && (manual || !card.isEmpty())) {
+                VCardViewBinder.bind(this, binding.vcardFields, card, this::openVCardValue);
             }
-            runOnUiThread(() -> {
-                binding.profile.setVisibility(View.VISIBLE);
-                VCardViewBinder.bind(this, binding.vcardFields, vcard, this::openVCardValue);
-            });
+            if (manual) {
+                if (card != null && xmppConnectionService != null) {
+                    AvatarWorkerTask.cancelPotentialWork(null, binding.detailsContactBadge);
+                    populateView();
+                }
+                Toast.makeText(this, card == null ? R.string.vcard_refresh_failed : R.string.vcard_refreshed,
+                        Toast.LENGTH_SHORT).show();
+            }
         });
+        if (manual) {
+            xmppConnectionService.refreshMucUserVCard(user, callback);
+        } else {
+            xmppConnectionService.fetchMucUserVCard(account, contactJid, user.getRealJid(), callback);
+        }
     }
 
     private void openVCardValue(final android.net.Uri uri) {
@@ -139,7 +145,10 @@ public class ConferenceContactDetailsActivity extends XmppActivity implements Xm
                 absubtitle.setClickable(false);
             }
         }
+        if (mConversation == null || xmppConnectionService == null) return;
+        user = mConversation.getMucOptions().findUserByFullJid(contactJid);
         if (user == null) {
+            binding.profile.setVisibility(View.GONE);
             return;
         }
         binding.contactDisplayName.setText(user.getName());
@@ -174,7 +183,6 @@ public class ConferenceContactDetailsActivity extends XmppActivity implements Xm
         } else {
             binding.detailsAccount.setVisibility(View.GONE);
         }
-        loadVCard();
     }
 
     public void onBackendConnected() {
@@ -183,11 +191,11 @@ public class ConferenceContactDetailsActivity extends XmppActivity implements Xm
             if (account == null) {
                 return;
             }
-            this.mConversation = xmppConnectionService.findConversation(account, contactJid, false);
-            if (mConversation == null) {
+            this.mConversation = xmppConnectionService.find(account, contactJid.asBareJid());
+            if (mConversation == null || mConversation.getMode() != Conversation.MODE_MULTI) {
                 return;
             }
-            final MucOptions mucOptions = ((Conversation) this.mConversation).getMucOptions();
+            final MucOptions mucOptions = mConversation.getMucOptions();
             this.user = mucOptions.findUserByFullJid(contactJid);
             if (this.user != null && user.isOnline()) {
                 if (user.getSoftwareVersion() == null) {
@@ -195,6 +203,7 @@ public class ConferenceContactDetailsActivity extends XmppActivity implements Xm
                 }
             }
             populateView();
+            if (user != null) loadVCard(false);
         }
     }
 }

@@ -6529,6 +6529,166 @@ public class XmppConnectionService extends Service {
         }
     }
 
+    private static final long VCARD_REFRESH_TIMEOUT_SECONDS = 10L;
+
+    private static boolean missingProfileNode(final IqPacket packet) {
+        if (packet.getType() != IqPacket.TYPE.ERROR) return false;
+        final String error = packet.getErrorCondition();
+        return "item-not-found".equals(error) || "service-unavailable".equals(error)
+                || "feature-not-implemented".equals(error);
+    }
+
+    /** Manual refresh: null means keep the displayed card. An empty card clears old fields. */
+    public void refreshContactVCard(final Contact contact, final VCardCallback callback) {
+        final Account account = contact.getAccount();
+        final Jid jid = contact.getJid().asBareJid();
+        if (account == null || !account.isOnlineAndConnected() || contact.isSelf()
+                || isMuc(account, jid)) {
+            callback.onVCardReceived(null);
+            return;
+        }
+        final Avatar previous = contact.getAvatar();
+        sendIqPacket(account, mIqGenerator.retrieveVcard4(jid, true), (a, result) -> {
+            final Element item = result.getType() == IqPacket.TYPE.RESULT ? mIqParser.getItem(result) : null;
+            final Element modern = item == null ? null : item.findChild("vcard", Namespace.VCARD4);
+            if (modern == null && !missingProfileNode(result) && !emptyPubsubItems(result)) {
+                callback.onVCardReceived(null);
+                return;
+            }
+            // Read both stores even when the modern card already includes a photo. Do not
+            // apply the legacy avatar until we know which image is authoritative.
+            sendIqPacket(a, mIqGenerator.retrieveVcardAvatar(jid), (owner, legacy) -> {
+                final Element temp = legacy.getType() == IqPacket.TYPE.RESULT ? findVCardTemp(legacy) : null;
+                if (temp == null && !missingProfileNode(legacy)) {
+                    callback.onVCardReceived(null);
+                    return;
+                }
+                final VCard card = VCard.parse(modern);
+                if (temp != null) card.supplementFrom(VCard.parse(temp));
+                refreshContactAvatar(contact, previous, card, callback);
+            }, VCARD_REFRESH_TIMEOUT_SECONDS);
+        }, VCARD_REFRESH_TIMEOUT_SECONDS);
+    }
+
+    private static boolean emptyPubsubItems(final IqPacket packet) {
+        if (packet.getType() != IqPacket.TYPE.RESULT) return false;
+        final Element pubsub = packet.findChild("pubsub", Namespace.PUBSUB);
+        final Element items = pubsub == null ? null : pubsub.findChild("items");
+        return items != null && !items.hasChild("item");
+    }
+
+    private void refreshContactAvatar(final Contact contact, final Avatar previous,
+                                      final VCard card, final VCardCallback callback) {
+        final Jid jid = contact.getJid().asBareJid();
+        sendIqPacket(contact.getAccount(), mIqGenerator.retrieveAvatarMetaData(jid), (a, result) -> {
+            final Element pubsub = result.getType() == IqPacket.TYPE.RESULT
+                    ? result.findChild("pubsub", Namespace.PUBSUB) : null;
+            final Element items = pubsub == null ? null : pubsub.findChild("items");
+            final Avatar pep = items == null ? null : Avatar.parseMetadata(items);
+            if (pep != null) {
+                pep.owner = jid;
+                if (getFileBackend().isAvatarCached(pep)) {
+                    finishContactRefresh(contact, previous, card, pep, callback);
+                    return;
+                }
+                sendIqPacket(a, mIqGenerator.retrievePepAvatar(pep), (owner, data) -> {
+                    pep.image = data.getType() == IqPacket.TYPE.RESULT ? mIqParser.avatarData(data) : null;
+                    if (pep.image == null) {
+                        callback.onVCardReceived(null);
+                        return;
+                    }
+                    finishContactRefresh(contact, previous, card, pep, callback);
+                }, VCARD_REFRESH_TIMEOUT_SECONDS);
+                return;
+            }
+            final Element item = items == null ? null : items.findChild("item");
+            final Element metadata = item == null ? null : item.findChild("metadata");
+            final boolean removed = metadata != null && metadata.getChildren().isEmpty();
+            if (!removed && !missingProfileNode(result) && !emptyPubsubItems(result)) {
+                callback.onVCardReceived(null);
+                return;
+            }
+            final Avatar photo = card.hasInlinePhoto() ? Avatar.fromVCardPhoto(jid, card.photoBase64) : null;
+            if (card.hasInlinePhoto() && photo == null) {
+                callback.onVCardReceived(null);
+                return;
+            }
+            finishContactRefresh(contact, previous, card, photo, callback);
+        }, VCARD_REFRESH_TIMEOUT_SECONDS);
+    }
+
+    private void finishContactRefresh(final Contact contact, final Avatar previous,
+                                      final VCard card, @Nullable final Avatar avatar,
+                                      final VCardCallback callback) {
+        if (avatar != null && !saveProfileAvatar(avatar)) {
+            callback.onVCardReceived(null);
+            return;
+        }
+        // A presence or PEP event received during the request may already have a newer photo.
+        // An external URI alone is not evidence that the contact deleted their avatar.
+        if ((avatar != null || !card.hasPhoto()) && contact.replaceAvatarIfUnchanged(previous, avatar)) {
+            syncRoster(contact.getAccount());
+            getAvatarService().clear(contact);
+            updateRosterUi(UpdateRosterReason.AVATAR, contact);
+            updateMucRosterUi();
+            updateConversationUi();
+        }
+        callback.onVCardReceived(card);
+    }
+
+    private boolean saveProfileAvatar(final Avatar avatar) {
+        return getFileBackend().save(avatar)
+                && getFileBackend().getAvatar(avatar.getFilename(), 48) != null;
+    }
+
+    public void refreshMucUserVCard(final MucOptions.User user, final VCardCallback callback) {
+        final Account account = user.getAccount();
+        final Jid occupant = user.getFullJid();
+        final Jid real = user.getRealJid();
+        if (account == null || !account.isOnlineAndConnected() || occupant == null || !occupant.isFullJid()) {
+            callback.onVCardReceived(null);
+            return;
+        }
+        final String previous = user.getAvatar();
+        final VCardCallback complete = card -> {
+            final Conversation room = user.getConversation();
+            final MucOptions.User current = room.getMucOptions().findUserByFullJid(occupant);
+            // A presence update can replace the User object, or another occupant can take the nick.
+            if (card == null || current == null || !Objects.equal(real, current.getRealJid())
+                    || !Objects.equal(user.getOccupantId(), current.getOccupantId())) {
+                callback.onVCardReceived(null);
+                return;
+            }
+            // Known JIDs already use the refreshed contact; only anonymous users own a room photo.
+            if (real == null && Objects.equal(previous, current.getAvatar())) {
+                if (card.hasInlinePhoto()) {
+                    final Avatar photo = Avatar.fromVCardPhoto(occupant, card.photoBase64);
+                    if (photo == null || !saveProfileAvatar(photo)) {
+                        callback.onVCardReceived(null);
+                        return;
+                    }
+                    current.setAvatar(photo);
+                } else if (!card.hasPhoto()) {
+                    current.setAvatar(null);
+                }
+            }
+            getAvatarService().clear(current);
+            getAvatarService().clear(room);
+            updateMucRosterUi();
+            updateConversationUi();
+            callback.onVCardReceived(card);
+        };
+        if (real != null) {
+            refreshContactVCard(account.getRoster().getContact(real), complete);
+            return;
+        }
+        // Anonymous room: never request the room's own card or write a roster avatar.
+        sendIqPacket(account, mIqGenerator.retrieveVcardAvatar(occupant), (a, result) -> {
+            final Element temp = result.getType() == IqPacket.TYPE.RESULT ? findVCardTemp(result) : null;
+            complete.onVCardReceived(temp == null ? null : VCard.parse(temp));
+        }, VCARD_REFRESH_TIMEOUT_SECONDS);
+    }
+
     /**
      * Fetches a profile card for {@code jid}. Reads the vCard 4 PEP node first (as Psi does) and
      * then supplements missing fields from {@code vcard-temp}, which is also where MUC room cards

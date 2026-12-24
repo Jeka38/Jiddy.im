@@ -121,6 +121,7 @@ public class ContactDetailsActivity extends OmemoActivity implements OnAccountUp
     private final int REQUEST_SYNC_CONTACTS = 0x28cf;
     private final int REQUEST_SEND_CONTACT = 0x28d0;
     private Contact contact;
+    private int vcardRequest;
     private Conversation mConversation;
     private ConversationFragment mConversationFragment;
     ActivityContactDetailsBinding binding;
@@ -1167,27 +1168,57 @@ public class ContactDetailsActivity extends OmemoActivity implements OnAccountUp
                 }
             }
 
-            binding.vcardFields.removeAllViews();
             final boolean self = contact.isSelf();
+            binding.profile.setVisibility(View.VISIBLE);
             binding.editVcard.setVisibility(self ? View.VISIBLE : View.GONE);
+            binding.refreshVcard.setVisibility(self ? View.GONE : View.VISIBLE);
+            binding.vcardProgress.setVisibility(View.GONE);
             if (self) {
-                binding.profile.setVisibility(View.VISIBLE);
                 binding.editVcard.setOnClickListener(v -> switchToOwnVCard(contact.getAccount()));
+            } else {
+                binding.refreshVcard.setOnClickListener(v -> refreshContactVCard());
             }
-            xmppConnectionService.fetchVCard(account, contact.getJid().asBareJid(), false, vcard -> {
-                if (vcard == null || vcard.isEmpty()) {
-                    return;
-                }
-                runOnUiThread(() -> {
-                    binding.profile.setVisibility(View.VISIBLE);
-                    VCardViewBinder.bind(
-                            ContactDetailsActivity.this,
-                            binding.vcardFields,
-                            vcard,
-                            this::openVCardValue);
-                });
-            });
+            final int request = ++vcardRequest;
+            xmppConnectionService.fetchVCard(account, contact.getJid().asBareJid(), false,
+                    card -> runOnUiThread(() -> {
+                        if (request != vcardRequest || isFinishing() || isDestroyed()) return;
+                        if (card != null && !card.isEmpty()) bindContactVCard(card);
+                    }));
             populateView();
+        }
+    }
+
+    private void bindContactVCard(final VCard card) {
+        VCardViewBinder.bind(this, binding.vcardFields, card, this::openVCardValue);
+    }
+
+    private void refreshContactVCard() {
+        if (!xmppConnectionServiceBound || xmppConnectionService == null || contact == null) {
+            Toast.makeText(this, R.string.vcard_refresh_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int request = ++vcardRequest;
+        binding.refreshVcard.setVisibility(View.GONE);
+        binding.vcardProgress.setVisibility(View.VISIBLE);
+        final XmppConnectionService.VCardCallback callback = card -> runOnUiThread(() -> {
+            if (request != vcardRequest || isFinishing() || isDestroyed()) return;
+            binding.vcardProgress.setVisibility(View.GONE);
+            binding.refreshVcard.setVisibility(View.VISIBLE);
+            if (card != null) {
+                bindContactVCard(card);
+                if (xmppConnectionServiceBound && xmppConnectionService != null) {
+                    AvatarWorkerTask.cancelPotentialWork(null, binding.detailsContactBadge);
+                    AvatarWorkerTask.loadAvatar(contact, binding.detailsContactBadge,
+                            R.dimen.avatar_on_details_screen_size);
+                }
+            }
+            Toast.makeText(this, card == null ? R.string.vcard_refresh_failed : R.string.vcard_refreshed,
+                    Toast.LENGTH_SHORT).show();
+        });
+        if (conferenceUser != null && contact.getJid().asBareJid().equals(conferenceUser.getRealJid())) {
+            xmppConnectionService.refreshMucUserVCard(conferenceUser, callback);
+        } else {
+            xmppConnectionService.refreshContactVCard(contact, callback);
         }
     }
 

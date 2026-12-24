@@ -18,7 +18,7 @@ export PATH=$JAVA_HOME/bin:$PATH
 - APKs: `./gradlew assembleGit` (F-Droid flavor) or `./gradlew assemblePlaystore`
 - Output in `build/outputs/apk/<flavor>/<debug|release>/`; `git/` and `playstore/` dirs at the root are the *copy* of the last release build (gitignored via `git/**/*`).
 - The first `assembleGit` occasionally loses a compile/resource race — rerun the identical command.
-- **Version bump is a user decision:** the repo owner edits `versionCode` / `versionName` (and the optional `versionNameSuffix`) himself. Never bump them on your own; when he asks for a commit + version bump, only then touch `build.gradle` lines ~161-167. Commit subjects follow `type: summary (versionName, code N)`.
+- **Every commit:** increment `versionCode` in `build.gradle` by one relative to HEAD, including for documentation-only commits. If the owner already raised it for this commit, keep that increase. Leave `versionName` and `versionNameSuffix` unchanged unless explicitly requested. Commit subjects follow `type: summary (versionName, code N)`.
 - ProGuard + shrinking (`-dontobfuscate`) on **both** debug and release, and signing configs, exist only when all of `mStoreFile`, `mStorePassword`, `mKeyAlias`, `mKeyPassword` are set in `gradle.properties`. Otherwise default (unminified, unsigned) types apply.
 
 ## Flavors, namespace, entrypoints
@@ -43,7 +43,7 @@ export PATH=$JAVA_HOME/bin:$PATH
 
 ## Working with the owner
 
-- He is the sole author and reviews every change: **never commit or push unless he asks for it**, and never touch `versionCode`/`versionName`/`versionNameSuffix` on your own. He prefers short answers in Russian and dislikes long on-device `adb` test loops — verify by code + build unless he asks for a device check.
+- He is the sole author and reviews every change: **never commit or push unless he asks for it**. Follow the version rules above for each requested commit. He prefers short answers in Russian and dislikes long on-device `adb` test loops — verify by code + build unless he asks for a device check.
 - Device for manual testing (owner's phone, HONOR MTN-NX1): `~/Android/Sdk/platform-tools/adb`, app `de.monocles.mod`; a debug build can be reinstalled with `adb install -r build/outputs/apk/git/debug/*.apk`.
 - Russian is the UI language; new user-visible strings always need both locales.
 

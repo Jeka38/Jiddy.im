@@ -150,6 +150,14 @@ public class UserAdapter extends ListAdapter<Object, RecyclerView.ViewHolder> im
 
     private boolean isAffiliationList = false;
 
+    public void refreshAvatar(final RecyclerView.ViewHolder holder) {
+        final int position = holder.getBindingAdapterPosition();
+        if (holder instanceof ViewHolder row && position != RecyclerView.NO_POSITION
+                && getItem(position) instanceof MucOptions.User user) {
+            AvatarWorkerTask.loadAvatar(user, row.binding.contactPhoto, R.dimen.avatar_on_details_screen_size);
+        }
+    }
+
     public void setAffiliationList(boolean affiliationList) {
         if (isAffiliationList != affiliationList) {
             isAffiliationList = affiliationList;

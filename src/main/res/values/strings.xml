@@ -250,6 +250,9 @@
     <string name="vcard_profile">Profile</string>
     <string name="vcard_view_profile">View profile</string>
     <string name="vcard_edit_profile">Edit profile</string>
+    <string name="vcard_refresh">Refresh vCard and avatar</string>
+    <string name="vcard_refresh_failed">Could not refresh the vCard and avatar. Try again later.</string>
+    <string name="vcard_refreshed">vCard and avatar refreshed</string>
     <string name="vcard_tab_general">General</string>
     <string name="vcard_tab_work">Work</string>
     <string name="vcard_tab_address">Address</string>

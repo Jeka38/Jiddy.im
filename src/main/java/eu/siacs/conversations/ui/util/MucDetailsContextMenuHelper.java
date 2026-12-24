@@ -287,12 +287,14 @@ public final class MucDetailsContextMenuHelper {
                         .setTitle(R.string.block_media)
                         .setMessage("Do you really want to block this avatar?")
                         .setPositiveButton(R.string.yes, (dialog, whichButton) -> {
-                            activity.xmppConnectionService.blockMedia(
-                                    activity.xmppConnectionService.getFileBackend().getAvatarFile(user.getAvatar())
-                            );
-                            activity.xmppConnectionService.getFileBackend().getAvatarFile(user.getAvatar()).delete();
+                            final String filename = user.getAvatar();
+                            if (filename == null) return;
+                            final var file = activity.xmppConnectionService.getFileBackend().getAvatarFile(filename);
+                            activity.xmppConnectionService.blockMedia(file);
+                            file.delete();
                             activity.avatarService().clear(user);
-                            if (user.getContact() != null) activity.avatarService().clear(user.getContact());
+                            final Contact avatarContact = user.getAvatarContact();
+                            if (avatarContact != null) activity.avatarService().clear(avatarContact);
                             user.setAvatar(null);
                             activity.xmppConnectionService.updateConversationUi();
                         })

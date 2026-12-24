@@ -148,7 +148,12 @@ public class IqGenerator extends AbstractGenerator {
     }
 
     public IqPacket retrieveVcard4(final Jid jid) {
-        final IqPacket packet = retrieve("urn:xmpp:vcard4", null);
+        return retrieveVcard4(jid, false);
+    }
+
+    public IqPacket retrieveVcard4(final Jid jid, final boolean currentOnly) {
+        final Element item = currentOnly ? new Element("item").setAttribute("id", "current") : null;
+        final IqPacket packet = retrieve("urn:xmpp:vcard4", item);
         packet.setTo(jid);
         return packet;
     }
