@@ -1159,6 +1159,17 @@
     <string name="ongoing_call">Ongoing call</string>
     <string name="ongoing_video_call">Ongoing video call</string>
     <string name="hang_up">Hang up</string>
+    <string name="call_mute">Mute microphone</string>
+    <string name="call_unmute">Unmute microphone</string>
+    <string name="call_camera_on">Turn camera on</string>
+    <string name="call_camera_off">Turn camera off</string>
+    <string name="call_cancel_video">Cancel video request</string>
+    <string name="call_audio_output">Audio output</string>
+    <string name="call_speaker">Speakerphone</string>
+    <string name="call_earpiece">Earpiece</string>
+    <string name="call_wired">Wired headset</string>
+    <string name="call_bluetooth">Bluetooth headset</string>
+    <string name="call_streaming">External device</string>
     <string name="notification_group_calls">Calls</string>
     <string name="rtp_state_connecting">Connecting</string>
     <string name="rtp_state_connected">Connected</string>

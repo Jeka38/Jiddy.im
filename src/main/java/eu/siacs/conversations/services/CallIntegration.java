@@ -179,6 +179,19 @@ public class CallIntegration extends Connection {
         return getAudioDeviceOreo();
     }
 
+    /** Explicit user choice, separate from the initial route used before a headset connects. */
+    public void selectAudioDevice(final AudioDevice device) {
+        if (isDestroyed() || device == AudioDevice.NONE || !getAudioDevices().contains(device)) return;
+        if (selfManaged()) {
+            setAudioDevice(device);
+        } else {
+            final var manager = requireAppRtcAudioManager();
+            manager.executeOnMain(() -> {
+                if (!isDestroyed()) manager.selectAudioDevice(device);
+            });
+        }
+    }
+
     public void setAudioDevice(final AudioDevice audioDevice) {
         if (!selfManaged()) {
             setAudioDeviceFallback(audioDevice);

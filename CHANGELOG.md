@@ -1,6 +1,8 @@
 ### Changelog
 
 #### Version 1.0.21
+* redesign the 1:1 call screen: a Muji-style bottom bar for microphone, camera, hang up, audio route and More (camera switch, whiteboard, dialpad)
+* fix missing audio route selection in video calls and a no-op audio button when a wired headset is connected
 * show the same contact avatar in chats, group participant lists and profile details
 * refresh vCards and avatars from contact and group chat participant details
 * choose “All devices” for a voice or video call. Answering or declining on one device stops the others ringing

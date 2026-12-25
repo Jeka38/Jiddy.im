@@ -619,6 +619,10 @@ public class WebRTCWrapper {
         return videoSourceWrapper.switchCamera();
     }
 
+    boolean hasMicrophoneTrack() {
+        return peerConnection != null && localAudioTrack != null;
+    }
+
     boolean isMicrophoneEnabled() {
         Optional<AudioTrack> audioTrack = null;
         try {

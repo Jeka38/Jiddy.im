@@ -59,8 +59,6 @@ public class AppRTCAudioManager {
     private CallIntegration.AudioDevice selectedAudioDevice;
     // Contains the user-selected audio device which overrides the predefined
     // selection scheme.
-    // TODO(henrika): always set to AudioDevice.NONE today. Add support for
-    // explicit selection based on choice by userSelectedAudioDevice.
     private CallIntegration.AudioDevice userSelectedAudioDevice;
 
     // Contains a list of available audio devices. A Set collection is used to
@@ -229,8 +227,9 @@ public class AppRTCAudioManager {
     /** Changes selection of the currently active audio device. */
     public void selectAudioDevice(final CallIntegration.AudioDevice device) {
         ThreadUtils.checkIsOnMainThread();
-        if (!audioDevices.contains(device)) {
+        if (amState != AudioManagerState.RUNNING || !audioDevices.contains(device)) {
             Log.e(Config.LOGTAG, "Can not select " + device + " from available " + audioDevices);
+            return;
         }
         userSelectedAudioDevice = device;
         updateAudioDeviceState();
@@ -340,13 +339,12 @@ public class AppRTCAudioManager {
                 || bluetoothManager.getState() == AppRTCBluetoothManager.State.HEADSET_AVAILABLE) {
             newAudioDevices.add(CallIntegration.AudioDevice.BLUETOOTH);
         }
+        newAudioDevices.add(CallIntegration.AudioDevice.SPEAKER_PHONE);
         if (hasWiredHeadset) {
-            // If a wired headset is connected, then it is the only possible option.
             newAudioDevices.add(CallIntegration.AudioDevice.WIRED_HEADSET);
         } else {
             // No wired headset, hence the audio-device list can contain speaker
             // phone (on a tablet), or speaker phone and earpiece (on mobile phone).
-            newAudioDevices.add(CallIntegration.AudioDevice.SPEAKER_PHONE);
             if (hasEarpiece()) {
                 newAudioDevices.add(CallIntegration.AudioDevice.EARPIECE);
             }
@@ -356,22 +354,8 @@ public class AppRTCAudioManager {
         // Update the existing audio device set.
         audioDevices = newAudioDevices;
         // Correct user selected audio devices if needed.
-        if (bluetoothManager.getState() == AppRTCBluetoothManager.State.HEADSET_UNAVAILABLE
-                && userSelectedAudioDevice == CallIntegration.AudioDevice.BLUETOOTH) {
-            // If BT is not available, it can't be the user selection.
+        if (!audioDevices.contains(userSelectedAudioDevice)) {
             userSelectedAudioDevice = CallIntegration.AudioDevice.NONE;
-        }
-        if (hasWiredHeadset
-                && userSelectedAudioDevice == CallIntegration.AudioDevice.SPEAKER_PHONE) {
-            // If user selected speaker phone, but then plugged wired headset then make
-            // wired headset as user selected device.
-            userSelectedAudioDevice = CallIntegration.AudioDevice.WIRED_HEADSET;
-        }
-        if (!hasWiredHeadset
-                && userSelectedAudioDevice == CallIntegration.AudioDevice.WIRED_HEADSET) {
-            // If user selected wired headset, but then unplugged wired headset then make
-            // speaker phone as user selected device.
-            userSelectedAudioDevice = CallIntegration.AudioDevice.SPEAKER_PHONE;
         }
         // Need to start Bluetooth if it is available and user either selected it explicitly or
         // user did not select any output device.
@@ -418,7 +402,10 @@ public class AppRTCAudioManager {
         }
         // Update selected audio device.
         final CallIntegration.AudioDevice newAudioDevice;
-        if (bluetoothManager.getState() == AppRTCBluetoothManager.State.SCO_CONNECTED) {
+        if (userSelectedAudioDevice != CallIntegration.AudioDevice.NONE
+                && userSelectedAudioDevice != CallIntegration.AudioDevice.BLUETOOTH) {
+            newAudioDevice = userSelectedAudioDevice;
+        } else if (bluetoothManager.getState() == AppRTCBluetoothManager.State.SCO_CONNECTED) {
             // If a Bluetooth is connected, then it should be used as output audio
             // device. Note that it is not sufficient that a headset is available;
             // an active SCO channel must also be up and running.

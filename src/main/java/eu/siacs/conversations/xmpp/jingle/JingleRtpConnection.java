@@ -2914,6 +2914,10 @@ public class JingleRtpConnection extends AbstractJingleConnection
         return webRTCWrapper.isMicrophoneEnabled();
     }
 
+    public boolean hasMicrophoneTrack() {
+        return webRTCWrapper.hasMicrophoneTrack();
+    }
+
     public interface AudioLevelListener {
         void onAudioLevel(double level);
     }

@@ -10,6 +10,9 @@ import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.opengl.GLException;
@@ -24,7 +27,11 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.ImageButton;
 import android.widget.Toast;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.widget.PopupMenu;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -48,6 +55,7 @@ import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.services.CallIntegration;
+import eu.siacs.conversations.services.CallIntegration.AudioDevice;
 import eu.siacs.conversations.services.CallIntegrationConnectionService;
 import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.util.AvatarWorkerTask;
@@ -70,6 +78,7 @@ import org.webrtc.SurfaceViewRenderer;
 import org.webrtc.VideoTrack;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -133,6 +142,10 @@ public class RtpSessionActivity extends XmppActivity
 
     private ActivityRtpSessionBinding binding;
     private PowerManager.WakeLock mProximityWakeLock;
+    private PopupMenu moreMenu;
+    private AlertDialog audioDialog;
+    private RtpEndUserState displayedState;
+    private Contact displayedContact;
 
     private final Handler mHandler = new Handler();
     private final Runnable mTickExecutor =
@@ -180,6 +193,19 @@ public class RtpSessionActivity extends XmppActivity
                                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         this.binding = DataBindingUtil.setContentView(this, R.layout.activity_rtp_session);
         setSupportActionBar(binding.toolbar);
+        binding.endCall.setOnClickListener(this::endCall);
+        binding.moreActions.setOnClickListener(this::showMoreActions);
+        binding.audioRoute.setOnClickListener(this::chooseAudioDevice);
+        binding.closeDialpad.setOnClickListener(v -> toggleDialpadVisibility());
+        binding.identity.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            final int max = getResources().getDimensionPixelSize(R.dimen.publish_avatar_size);
+            final int size = Math.min(max, Math.min(r - l, (b - t) / 2));
+            final var params = binding.contactPhoto.getLayoutParams();
+            if (size > 0 && params.width != size) {
+                params.width = params.height = size;
+                binding.contactPhoto.setLayoutParams(params);
+            }
+        });
 
         binding.dialpad.setClickConsumer(tag -> {
             final JingleRtpConnection connection =
@@ -189,7 +215,7 @@ public class RtpSessionActivity extends XmppActivity
 
         if (savedInstanceState != null) {
             boolean dialpadVisible = savedInstanceState.getBoolean("dialpad_visible");
-            binding.dialpad.setVisibility(dialpadVisible ? View.VISIBLE : View.GONE);
+            binding.dialpadPanel.setVisibility(dialpadVisible ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -198,12 +224,8 @@ public class RtpSessionActivity extends XmppActivity
         getMenuInflater().inflate(R.menu.activity_rtp_session, menu);
         final MenuItem help = menu.findItem(R.id.action_help);
         final MenuItem gotoChat = menu.findItem(R.id.action_goto_chat);
-        final MenuItem dialpad = menu.findItem(R.id.action_dialpad);
-        final MenuItem switchToVideo = menu.findItem(R.id.action_switch_to_video);
         help.setVisible(Config.HELP != null && isHelpButtonVisible());
         gotoChat.setVisible(isSwitchToConversationVisible());
-        switchToVideo.setVisible(isSwitchToVideoVisible());
-        dialpad.setVisible(isAudioOnlyConversation());
         return super.onCreateOptionsMenu(menu);
     }
 
@@ -253,22 +275,6 @@ public class RtpSessionActivity extends XmppActivity
                 && STATES_SHOWING_SWITCH_TO_CHAT.contains(connection.getEndUserState());
     }
 
-    private boolean isAudioOnlyConversation() {
-        final JingleRtpConnection connection =
-                this.rtpConnectionReference != null ? this.rtpConnectionReference.get() : null;
-
-        return connection != null && !connection.getMedia().contains(Media.VIDEO);
-    }
-
-    private boolean isSwitchToVideoVisible() {
-        final JingleRtpConnection connection =
-                this.rtpConnectionReference != null ? this.rtpConnectionReference.get() : null;
-        if (connection == null) {
-            return false;
-        }
-        return connection.isSwitchToVideoAvailable();
-    }
-
     private void switchToConversation() {
         final Contact contact = getWith();
         final Conversation conversation =
@@ -278,14 +284,13 @@ public class RtpSessionActivity extends XmppActivity
     }
 
     private void toggleDialpadVisibility() {
-        if (binding.dialpad.getVisibility() == View.VISIBLE) {
-            binding.dialpad.setVisibility(View.GONE);
-        }
-        else {
-            binding.dialpad.setVisibility(View.VISIBLE);
-        }
+        final boolean show = binding.dialpadPanel.getVisibility() != View.VISIBLE;
+        binding.dialpadPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) binding.localVideo.setVisibility(View.GONE);
+        else if (!emptyReference(rtpConnectionReference)) updateVideoViews(requireRtpConnection().getEndUserState());
     }
 
+    @Override
     public boolean onOptionsItemSelected(final MenuItem item) {
         final var itemItem = item.getItemId();
         if (itemItem == R.id.action_help) {
@@ -293,12 +298,6 @@ public class RtpSessionActivity extends XmppActivity
             return true;
         } else if (itemItem == R.id.action_goto_chat) {
             switchToConversation();
-            return true;
-        } else if (itemItem == R.id.action_dialpad) {
-            toggleDialpadVisibility();
-            return true;
-        } else if (itemItem == R.id.action_switch_to_video) {
-            requestPermissionAndSwitchToVideo();
             return true;
         } else {
             return super.onOptionsItemSelected(item);
@@ -383,7 +382,9 @@ public class RtpSessionActivity extends XmppActivity
 
     private void switchToVideo() {
         try {
-            requireRtpConnection().addMedia(Media.VIDEO);
+            if (!requireRtpConnection().addMedia(Media.VIDEO)) {
+                Toast.makeText(this, R.string.unable_to_enable_video, Toast.LENGTH_SHORT).show();
+            }
         } catch (final IllegalStateException e) {
             Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
         }
@@ -554,7 +555,7 @@ public class RtpSessionActivity extends XmppActivity
                     extraLastState == null ? null : RtpEndUserState.valueOf(extraLastState);
             if (state != null) {
                 Log.d(Config.LOGTAG, "restored last state from intent extra");
-                updateButtonConfiguration(state);
+                updateButtonConfiguration(state, media, null);
                 updateVerifiedShield(false);
                 updateStateDisplay(state);
                 updateIncomingCallScreen(state);
@@ -586,12 +587,10 @@ public class RtpSessionActivity extends XmppActivity
 
     private void setWith(final Contact contact, final RtpEndUserState state) {
         binding.with.setText(contact.getDisplayName());
-        if (Arrays.asList(RtpEndUserState.INCOMING_CALL, RtpEndUserState.ACCEPTING_CALL)
-                .contains(state)) {
-            binding.withJid.setText(contact.getJid().asBareJid().toEscapedString());
-            binding.withJid.setVisibility(View.VISIBLE);
-        } else {
-            binding.withJid.setVisibility(View.GONE);
+        binding.withJid.setText(contact.getJid().asBareJid().toEscapedString());
+        if (displayedContact != contact) {
+            displayedContact = contact;
+            AvatarWorkerTask.loadAvatar(contact, binding.contactPhoto, R.dimen.publish_avatar_size);
         }
     }
 
@@ -637,6 +636,7 @@ public class RtpSessionActivity extends XmppActivity
 
     @Override
     public void onStop() {
+        dismissCallMenus();
         mHandler.removeCallbacks(mTickExecutor);
         binding.remoteVideo.release();
         binding.remoteVideo.setOnAspectRatioChanged(null);
@@ -664,6 +664,10 @@ public class RtpSessionActivity extends XmppActivity
 
     @Override
     public void onBackPressed() {
+        if (binding.dialpadPanel.getVisibility() == View.VISIBLE) {
+            toggleDialpadVisibility();
+            return;
+        }
         if (isConnected()) {
             if (switchToPictureInPicture()) {
                 return;
@@ -909,29 +913,13 @@ public class RtpSessionActivity extends XmppActivity
     }
 
     private void updateIncomingCallScreen(final RtpEndUserState state, final Contact contact) {
-        if (state == RtpEndUserState.INCOMING_CALL || state == RtpEndUserState.ACCEPTING_CALL) {
-            final boolean show = getResources().getBoolean(R.bool.show_avatar_incoming_call);
-            if (show) {
-                binding.contactPhoto.setVisibility(View.VISIBLE);
-                if (contact == null) {
-                    AvatarWorkerTask.loadAvatar(
-                            getWith(), binding.contactPhoto, R.dimen.publish_avatar_size);
-                } else {
-                    AvatarWorkerTask.loadAvatar(
-                            contact, binding.contactPhoto, R.dimen.publish_avatar_size);
-                }
-            } else {
-                binding.contactPhoto.setVisibility(View.GONE);
-            }
-            final Account account = contact == null ? getWith().getAccount() : contact.getAccount();
-            binding.detailsAccount.setVisibility(View.VISIBLE);
-            binding.detailsAccount.setText(
-                    getString(
-                            R.string.using_account,
-                            account.getJid().asBareJid().toEscapedString()));
-        } else {
-            binding.detailsAccount.setVisibility(View.GONE);
-            binding.contactPhoto.setVisibility(View.GONE);
+        final boolean incoming = state == RtpEndUserState.INCOMING_CALL || state == RtpEndUserState.ACCEPTING_CALL;
+        binding.contactPhoto.setVisibility(!incoming || getResources().getBoolean(R.bool.show_avatar_incoming_call)
+                ? View.VISIBLE : View.GONE);
+        binding.detailsAccount.setVisibility(incoming ? View.VISIBLE : View.GONE);
+        if (incoming) {
+            final Account account = (contact == null ? getWith() : contact).getAccount();
+            binding.detailsAccount.setText(getString(R.string.using_account, account.getJid().asBareJid().toEscapedString()));
         }
     }
 
@@ -947,72 +935,50 @@ public class RtpSessionActivity extends XmppActivity
         updateButtonConfiguration(state, Collections.emptySet(), null);
     }
 
-    @SuppressLint("RestrictedApi")
     private void updateButtonConfiguration(
             final RtpEndUserState state,
             final Set<Media> media,
             final ContentAddition contentAddition) {
-        if (state == RtpEndUserState.ENDING_CALL || isPictureInPicture()) {
-            this.binding.rejectCall.setVisibility(View.INVISIBLE);
-            this.binding.endCall.setVisibility(View.INVISIBLE);
-            this.binding.acceptCall.setVisibility(View.INVISIBLE);
-        } else if (state == RtpEndUserState.INCOMING_CALL) {
-            this.binding.rejectCall.setContentDescription(getString(R.string.dismiss_call));
-            this.binding.rejectCall.setOnClickListener(this::rejectCall);
-            this.binding.rejectCall.setImageResource(R.drawable.ic_call_end_white_48dp);
-            this.binding.rejectCall.setVisibility(View.VISIBLE);
-            this.binding.endCall.setVisibility(View.INVISIBLE);
-            this.binding.acceptCall.setContentDescription(getString(R.string.answer_call));
-            this.binding.acceptCall.setOnClickListener(this::acceptCall);
-            this.binding.acceptCall.setImageResource(R.drawable.ic_call_white_48dp);
-            this.binding.acceptCall.setVisibility(View.VISIBLE);
-        } else if (state == RtpEndUserState.INCOMING_CONTENT_ADD) {
-            this.binding.rejectCall.setContentDescription(
-                    getString(R.string.reject_switch_to_video));
-            this.binding.rejectCall.setOnClickListener(this::rejectContentAdd);
-            this.binding.rejectCall.setImageResource(R.drawable.ic_clear_white_48dp);
-            this.binding.rejectCall.setVisibility(View.VISIBLE);
-            this.binding.endCall.setVisibility(View.INVISIBLE);
-            this.binding.acceptCall.setContentDescription(getString(R.string.accept));
-            this.binding.acceptCall.setOnClickListener((v -> acceptContentAdd(contentAddition)));
-            this.binding.acceptCall.setImageResource(R.drawable.ic_baseline_check_24);
-            this.binding.acceptCall.setVisibility(View.VISIBLE);
-        } else if (asList(RtpEndUserState.DECLINED_OR_BUSY, RtpEndUserState.CONTACT_OFFLINE)
-                .contains(state)) {
-            this.binding.rejectCall.setContentDescription(getString(R.string.exit));
-            this.binding.rejectCall.setOnClickListener(this::exit);
-            this.binding.rejectCall.setImageResource(R.drawable.ic_clear_white_48dp);
-            this.binding.rejectCall.setVisibility(View.VISIBLE);
-            this.binding.endCall.setVisibility(View.INVISIBLE);
-            this.binding.acceptCall.setContentDescription(getString(R.string.record_voice_mail));
-            this.binding.acceptCall.setOnClickListener(this::recordVoiceMail);
-            this.binding.acceptCall.setImageResource(R.drawable.ic_voicemail_white_24dp);
-            this.binding.acceptCall.setVisibility(View.VISIBLE);
-        } else if (asList(
-                        RtpEndUserState.CONNECTIVITY_ERROR,
-                        RtpEndUserState.CONNECTIVITY_LOST_ERROR,
-                        RtpEndUserState.APPLICATION_ERROR,
-                        RtpEndUserState.RETRACTED,
-                        RtpEndUserState.SECURITY_ERROR)
-                .contains(state)) {
-            this.binding.rejectCall.setContentDescription(getString(R.string.exit));
-            this.binding.rejectCall.setOnClickListener(this::exit);
-            this.binding.rejectCall.setImageResource(R.drawable.ic_clear_white_48dp);
-            this.binding.rejectCall.setVisibility(View.VISIBLE);
-            this.binding.endCall.setVisibility(View.INVISIBLE);
-            this.binding.acceptCall.setContentDescription(getString(R.string.try_again));
-            this.binding.acceptCall.setOnClickListener(this::retry);
-            this.binding.acceptCall.setImageResource(R.drawable.ic_replay_white_48dp);
-            this.binding.acceptCall.setVisibility(View.VISIBLE);
-        } else {
-            this.binding.rejectCall.setVisibility(View.INVISIBLE);
-            this.binding.endCall.setContentDescription(getString(R.string.hang_up));
-            this.binding.endCall.setOnClickListener(this::endCall);
-            this.binding.endCall.setImageResource(R.drawable.ic_call_end_white_48dp);
-            this.binding.endCall.setVisibility(View.VISIBLE);
-            this.binding.acceptCall.setVisibility(View.INVISIBLE);
+        final boolean pip = isPictureInPicture();
+        if (displayedState != state || pip) dismissCallMenus();
+        displayedState = state;
+        final boolean response = state == RtpEndUserState.INCOMING_CALL
+                || state == RtpEndUserState.INCOMING_CONTENT_ADD || END_CARD.contains(state);
+        binding.buttonRow.setVisibility(pip || state == RtpEndUserState.ENDING_CALL ? View.GONE : View.VISIBLE);
+        binding.responseRow.setVisibility(response ? View.VISIBLE : View.GONE);
+        binding.activeControls.setVisibility(!response || state == RtpEndUserState.INCOMING_CONTENT_ADD
+                ? View.VISIBLE : View.GONE);
+        binding.endCall.setVisibility(binding.activeControls.getVisibility());
+        if (pip || !STATES_CONSIDERED_CONNECTED.contains(state)) binding.dialpadPanel.setVisibility(View.GONE);
+        if (response) {
+            if (state == RtpEndUserState.INCOMING_CALL) {
+                configureResponse(R.string.dismiss_call, R.drawable.ic_call_end_white_48dp, this::rejectCall,
+                        R.string.answer_call, media.contains(Media.VIDEO) ? R.drawable.ic_videocam_black_24dp
+                                : R.drawable.ic_call_white_48dp, this::acceptCall);
+            } else if (state == RtpEndUserState.INCOMING_CONTENT_ADD) {
+                configureResponse(R.string.reject_switch_to_video, R.drawable.ic_clear_white_48dp, this::rejectContentAdd,
+                        R.string.accept, R.drawable.ic_baseline_check_24, v -> acceptContentAdd(contentAddition));
+            } else if (state == RtpEndUserState.DECLINED_OR_BUSY || state == RtpEndUserState.CONTACT_OFFLINE) {
+                configureResponse(R.string.exit, R.drawable.ic_clear_white_48dp, this::exit,
+                        R.string.record_voice_mail, R.drawable.ic_voicemail_white_24dp, this::recordVoiceMail);
+            } else {
+                configureResponse(R.string.exit, R.drawable.ic_clear_white_48dp, this::exit,
+                        R.string.try_again, R.drawable.ic_replay_white_48dp, this::retry);
+            }
         }
         updateInCallButtonConfiguration(state, media);
+    }
+
+    private void configureResponse(int left, int leftIcon, View.OnClickListener leftAction,
+                                   int right, int rightIcon, View.OnClickListener rightAction) {
+        binding.rejectCallLabel.setText(left);
+        binding.rejectCall.setContentDescription(getString(left));
+        binding.rejectCall.setImageResource(leftIcon);
+        binding.rejectCall.setOnClickListener(leftAction);
+        binding.acceptCallLabel.setText(right);
+        binding.acceptCall.setContentDescription(getString(right));
+        binding.acceptCall.setImageResource(rightIcon);
+        binding.acceptCall.setOnClickListener(rightAction);
     }
 
     private boolean isPictureInPicture() {
@@ -1028,122 +994,135 @@ public class RtpSessionActivity extends XmppActivity
                 requireRtpConnection().getEndUserState(), requireRtpConnection().getMedia());
     }
 
-    @SuppressLint("RestrictedApi")
-    private void updateInCallButtonConfiguration(
-            final RtpEndUserState state, final Set<Media> media) {
-        if (STATES_CONSIDERED_CONNECTED.contains(state) && !isPictureInPicture()) {
-            Preconditions.checkArgument(!media.isEmpty(), "Media must not be empty");
-            if (media.contains(Media.VIDEO)) {
-                final JingleRtpConnection rtpConnection = requireRtpConnection();
-                updateInCallButtonConfigurationVideo(
-                        rtpConnection.isVideoEnabled(), rtpConnection.isCameraSwitchable());
-            } else {
-                final CallIntegration callIntegration = requireRtpConnection().getCallIntegration();
-                updateInCallButtonConfigurationSpeaker(
-                        callIntegration.getSelectedAudioDevice(),
-                        callIntegration.getAudioDevices().size());
-                this.binding.inCallActionFarRight.setVisibility(View.GONE);
+    private void updateInCallButtonConfiguration(final RtpEndUserState state, final Set<Media> media) {
+        final boolean connected = STATES_CONSIDERED_CONNECTED.contains(state);
+        final boolean active = connected || state == RtpEndUserState.INCOMING_CONTENT_ADD;
+        binding.microphone.setVisibility(View.INVISIBLE);
+        binding.camera.setVisibility(View.INVISIBLE);
+        binding.moreActions.setVisibility(connected ? View.VISIBLE : View.INVISIBLE);
+        binding.audioRoute.setVisibility(View.INVISIBLE);
+        if (isPictureInPicture()) return;
+        if ((active || state == RtpEndUserState.CONNECTING || state == RtpEndUserState.RINGING)
+                && !emptyReference(rtpConnectionReference)) {
+            final var connection = requireRtpConnection();
+            if (media.contains(Media.AUDIO) && connection.hasMicrophoneTrack()) {
+                final boolean mic = connection.isMicrophoneEnabled();
+                configureControl(binding.microphone, mic ? R.drawable.ic_mic_black_24dp : R.drawable.ic_mic_off_black_24dp,
+                        mic ? R.string.call_mute : R.string.call_unmute, !mic);
+                binding.microphone.setOnClickListener(mic ? this::disableMicrophone : this::enableMicrophone);
             }
-            if (media.contains(Media.AUDIO)) {
-                updateInCallButtonConfigurationMicrophone(
-                        requireRtpConnection().isMicrophoneEnabled());
-            } else {
-                this.binding.inCallActionLeft.setVisibility(View.GONE);
+            final var pending = connection.getPendingContentAddition();
+            if (pending != null && pending.direction == ContentAddition.Direction.OUTGOING) {
+                configureControl(binding.camera, R.drawable.ic_clear_white_48dp, R.string.call_cancel_video, true);
+                binding.camera.setOnClickListener(this::disableVideo);
+            } else if (media.contains(Media.VIDEO) && getLocalVideoTrack().isPresent()) {
+                final boolean video = connection.isVideoEnabled();
+                configureControl(binding.camera, video ? R.drawable.ic_videocam_black_24dp : R.drawable.ic_videocam_off_black_24dp,
+                        video ? R.string.call_camera_off : R.string.call_camera_on, !video);
+                binding.camera.setOnClickListener(video ? this::disableVideo : this::enableVideo);
+            } else if (connected && connection.isSwitchToVideoAvailable()) {
+                configureControl(binding.camera, R.drawable.ic_videocam_black_24dp, R.string.switch_to_video, false);
+                binding.camera.setOnClickListener(v -> requestPermissionAndSwitchToVideo());
             }
-        } else if (STATES_SHOWING_SPEAKER_CONFIGURATION.contains(state)
-                && !isPictureInPicture()
-                && Media.audioOnly(media)) {
-            final CallIntegration callIntegration;
+        }
+        if (active || STATES_SHOWING_SPEAKER_CONFIGURATION.contains(state)) {
             try {
-                callIntegration = requireCallIntegration();
-            } catch (final IllegalStateException e) {
-                Log.e(Config.LOGTAG, "can not update InCallButtonConfiguration in state " + state);
-                return;
+                final var integration = requireCallIntegration();
+                updateAudioRoute(integration.getSelectedAudioDevice(), integration.getAudioDevices());
+            } catch (IllegalStateException ignored) {
+                // The proposal can be replaced by the answered session during this update.
             }
-            updateInCallButtonConfigurationSpeaker(
-                    callIntegration.getSelectedAudioDevice(),
-                    callIntegration.getAudioDevices().size());
-            this.binding.inCallActionFarRight.setVisibility(View.GONE);
-        } else {
-            this.binding.inCallActionLeft.setVisibility(View.GONE);
-            this.binding.inCallActionRight.setVisibility(View.GONE);
-            this.binding.inCallActionFarRight.setVisibility(View.GONE);
-            this.binding.inCallActionFarLeft.setVisibility(View.GONE);
-        }
-        updateWhiteboardButton(state);
-    }
-
-    /** The board button is always on screen while the call is connected. */
-    private void updateWhiteboardButton(final RtpEndUserState state) {
-        final boolean show =
-                JingleRtpConnection.STATES_SHOWING_ONGOING_CALL.contains(state)
-                        && !isPictureInPicture();
-        this.binding.inCallActionFarLeft.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) {
-            this.binding.inCallActionFarLeft.setImageResource(R.drawable.ic_whiteboard_call);
-            this.binding.inCallActionFarLeft.setOnClickListener(v -> openWhiteboard());
-        } else {
-            this.binding.inCallActionFarLeft.setOnClickListener(null);
         }
     }
 
-    @SuppressLint("RestrictedApi")
-    private void updateInCallButtonConfigurationSpeaker(
-            final CallIntegration.AudioDevice selectedAudioDevice, final int numberOfChoices) {
-        switch (selectedAudioDevice) {
-            case EARPIECE -> {
-                this.binding.inCallActionRight.setImageResource(
-                        R.drawable.ic_volume_off_black_24dp);
-                if (numberOfChoices >= 2) {
-                    this.binding.inCallActionRight.setOnClickListener(this::switchToSpeaker);
-                } else {
-                    this.binding.inCallActionRight.setOnClickListener(null);
-                    this.binding.inCallActionRight.setClickable(false);
-                }
-            }
-            case WIRED_HEADSET -> {
-                this.binding.inCallActionRight.setImageResource(R.drawable.ic_headset_black_24dp);
-                this.binding.inCallActionRight.setOnClickListener(null);
-                this.binding.inCallActionRight.setClickable(false);
-            }
-            case SPEAKER_PHONE -> {
-                this.binding.inCallActionRight.setImageResource(R.drawable.ic_volume_up_black_24dp);
-                if (numberOfChoices >= 2) {
-                    this.binding.inCallActionRight.setOnClickListener(this::switchToEarpiece);
-                } else {
-                    this.binding.inCallActionRight.setOnClickListener(null);
-                    this.binding.inCallActionRight.setClickable(false);
-                }
-            }
-            case BLUETOOTH -> {
-                this.binding.inCallActionRight.setImageResource(
-                        R.drawable.ic_bluetooth_audio_black_24dp);
-                this.binding.inCallActionRight.setOnClickListener(null);
-                this.binding.inCallActionRight.setClickable(false);
-            }
-        }
-        this.binding.inCallActionRight.setVisibility(View.VISIBLE);
+    private void configureControl(ImageButton button, int icon, int description, boolean highlighted) {
+        button.setVisibility(View.VISIBLE);
+        button.setImageResource(icon);
+        button.setContentDescription(getString(description));
+        button.setBackgroundTintList(ColorStateList.valueOf(highlighted ? 0xffd0ecff : 0xff465464));
+        button.setImageTintList(ColorStateList.valueOf(highlighted ? 0xff102e46 : Color.WHITE));
     }
 
-    @SuppressLint("RestrictedApi")
-    private void updateInCallButtonConfigurationVideo(
-            final boolean videoEnabled, final boolean isCameraSwitchable) {
-        this.binding.inCallActionRight.setVisibility(View.VISIBLE);
-        if (isCameraSwitchable) {
-            this.binding.inCallActionFarRight.setImageResource(
-                    R.drawable.ic_flip_camera_android_black_24dp);
-            this.binding.inCallActionFarRight.setVisibility(View.VISIBLE);
-            this.binding.inCallActionFarRight.setOnClickListener(this::switchCamera);
-        } else {
-            this.binding.inCallActionFarRight.setVisibility(View.GONE);
+    private void dismissCallMenus() {
+        if (moreMenu != null) moreMenu.dismiss();
+        if (audioDialog != null) audioDialog.dismiss();
+    }
+
+    private void showMoreActions(final View anchor) {
+        if (!isConnected()) return;
+        final var connection = requireRtpConnection();
+        moreMenu = new PopupMenu(this, anchor);
+        final Menu menu = moreMenu.getMenu();
+        if (connection.getMedia().contains(Media.VIDEO) && connection.isCameraSwitchable()) {
+            menu.add(R.string.muji_switch_camera).setOnMenuItemClickListener(item -> {
+                if (isConnected()) switchCamera(anchor);
+                return true;
+            });
         }
-        if (videoEnabled) {
-            this.binding.inCallActionRight.setImageResource(R.drawable.ic_videocam_black_24dp);
-            this.binding.inCallActionRight.setOnClickListener(this::disableVideo);
-        } else {
-            this.binding.inCallActionRight.setImageResource(R.drawable.ic_videocam_off_black_24dp);
-            this.binding.inCallActionRight.setOnClickListener(this::enableVideo);
+        menu.add(R.string.muji_whiteboard).setOnMenuItemClickListener(item -> {
+            if (isConnected()) openWhiteboard();
+            return true;
+        });
+        if (connection.getMedia().contains(Media.AUDIO)) {
+            menu.add(R.string.action_dialpad).setOnMenuItemClickListener(item -> {
+                if (isConnected()) toggleDialpadVisibility();
+                return true;
+            });
         }
+        moreMenu.setOnDismissListener(menuView -> moreMenu = null);
+        moreMenu.show();
+    }
+
+    private static int audioLabel(AudioDevice device) {
+        return switch (device) {
+            case SPEAKER_PHONE -> R.string.call_speaker;
+            case EARPIECE -> R.string.call_earpiece;
+            case WIRED_HEADSET -> R.string.call_wired;
+            case BLUETOOTH -> R.string.call_bluetooth;
+            case STREAMING -> R.string.call_streaming;
+            case NONE -> R.string.call_audio_output;
+        };
+    }
+
+    private void updateAudioRoute(AudioDevice selected, Set<AudioDevice> available) {
+        final int icon = switch (selected) {
+            case BLUETOOTH -> R.drawable.ic_bluetooth_audio_black_24dp;
+            case WIRED_HEADSET -> R.drawable.ic_headset_black_24dp;
+            case EARPIECE -> R.drawable.ic_call_white_48dp;
+            default -> R.drawable.ic_volume_up_black_24dp;
+        };
+        configureControl(binding.audioRoute, icon, audioLabel(selected), selected == AudioDevice.SPEAKER_PHONE);
+        final boolean selectable = available.stream().anyMatch(d -> d != AudioDevice.NONE && d != selected);
+        binding.audioRoute.setEnabled(selectable);
+        binding.audioRoute.setAlpha(selectable ? 1f : 0.55f);
+    }
+
+    private void chooseAudioDevice(View view) {
+        final CallIntegration integration;
+        try {
+            integration = requireCallIntegration();
+        } catch (IllegalStateException ignored) {
+            return;
+        }
+        final var devices = new ArrayList<>(integration.getAudioDevices());
+        devices.remove(AudioDevice.NONE);
+        Collections.sort(devices);
+        final AudioDevice selected = integration.getSelectedAudioDevice();
+        if (devices.contains(AudioDevice.SPEAKER_PHONE) && devices.contains(AudioDevice.EARPIECE)
+                && devices.size() == 2 && devices.contains(selected)) {
+            integration.selectAudioDevice(selected == AudioDevice.EARPIECE ? AudioDevice.SPEAKER_PHONE : AudioDevice.EARPIECE);
+            return;
+        }
+        if (devices.isEmpty()) return;
+        final String[] labels = new String[devices.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = getString(audioLabel(devices.get(i)));
+        audioDialog = new AlertDialog.Builder(this).setTitle(R.string.call_audio_output)
+                .setSingleChoiceItems(labels, devices.indexOf(selected), (dialog, index) -> {
+                    integration.selectAudioDevice(devices.get(index));
+                    dialog.dismiss();
+                }).setNegativeButton(R.string.cancel, null).create();
+        audioDialog.setOnDismissListener(dialog -> audioDialog = null);
+        audioDialog.show();
     }
 
     private void switchCamera(final View view) {
@@ -1178,7 +1157,8 @@ public class RtpSessionActivity extends XmppActivity
             Toast.makeText(this, R.string.unable_to_enable_video, Toast.LENGTH_SHORT).show();
             return;
         }
-        updateInCallButtonConfigurationVideo(true, requireRtpConnection().isCameraSwitchable());
+        updateInCallButtonConfiguration();
+        updateVideoViews(requireRtpConnection().getEndUserState());
     }
 
     private void disableVideo(View view) {
@@ -1189,38 +1169,29 @@ public class RtpSessionActivity extends XmppActivity
             return;
         }
         requireRtpConnection().setVideoEnabled(false);
-        updateInCallButtonConfigurationVideo(false, requireRtpConnection().isCameraSwitchable());
-    }
-
-    @SuppressLint("RestrictedApi")
-    private void updateInCallButtonConfigurationMicrophone(final boolean microphoneEnabled) {
-        if (microphoneEnabled) {
-            this.binding.inCallActionLeft.setImageResource(R.drawable.ic_mic_black_24dp);
-            this.binding.inCallActionLeft.setOnClickListener(this::disableMicrophone);
-        } else {
-            this.binding.inCallActionLeft.setImageResource(R.drawable.ic_mic_off_black_24dp);
-            this.binding.inCallActionLeft.setOnClickListener(this::enableMicrophone);
-        }
-        this.binding.inCallActionLeft.setVisibility(View.VISIBLE);
+        updateInCallButtonConfiguration();
+        binding.localVideo.setVisibility(View.GONE);
     }
 
     private void updateCallDuration() {
-        final JingleRtpConnection connection =
-                this.rtpConnectionReference != null ? this.rtpConnectionReference.get() : null;
-        if (connection == null || connection.getMedia().contains(Media.VIDEO)) {
-            this.binding.duration.setVisibility(View.GONE);
-            return;
-        }
-        if (connection.zeroDuration()) {
-            this.binding.duration.setVisibility(View.GONE);
-        } else {
-            this.binding.duration.setText(
-                    TimeFrameUtils.formatElapsedTime(connection.getCallDuration(), false));
-            this.binding.duration.setVisibility(View.VISIBLE);
+        final var connection = rtpConnectionReference == null ? null : rtpConnectionReference.get();
+        final boolean show = connection != null && !connection.zeroDuration() && !isPictureInPicture();
+        final String elapsed = show ? TimeFrameUtils.formatElapsedTime(connection.getCallDuration(), false) : null;
+        binding.duration.setVisibility(show ? View.VISIBLE : View.GONE);
+        binding.duration.setText(elapsed);
+        final boolean video = binding.remoteVideoWrapper.getVisibility() == View.VISIBLE;
+        if (getSupportActionBar() != null) {
+            final String subtitle = video && show ? elapsed + " · " + binding.with.getText() : null;
+            if (!android.text.TextUtils.equals(getSupportActionBar().getSubtitle(), subtitle)) {
+                getSupportActionBar().setSubtitle(subtitle);
+            }
         }
     }
 
     private void updateVideoViews(final RtpEndUserState state) {
+        binding.appBarLayout.setVisibility(isPictureInPicture() ? View.GONE : View.VISIBLE);
+        binding.identity.setVisibility(isPictureInPicture() ? View.GONE : View.VISIBLE);
+        binding.pipPlaceholder.setVisibility(View.GONE);
         if (END_CARD.contains(state) || state == RtpEndUserState.ENDING_CALL) {
             binding.localVideo.setVisibility(View.GONE);
             binding.localVideo.release();
@@ -1259,7 +1230,8 @@ public class RtpSessionActivity extends XmppActivity
             return;
         }
         final Optional<VideoTrack> localVideoTrack = getLocalVideoTrack();
-        if (localVideoTrack.isPresent() && !isPictureInPicture()) {
+        if (localVideoTrack.isPresent() && !isPictureInPicture() && requireRtpConnection().isVideoEnabled()
+                && binding.dialpadPanel.getVisibility() != View.VISIBLE) {
             ensureSurfaceViewRendererIsSetup(binding.localVideo);
             // paint local view over remote view
             binding.localVideo.setZOrderMediaOverlay(true);
@@ -1276,8 +1248,9 @@ public class RtpSessionActivity extends XmppActivity
                     RendererCommon.ScalingType.SCALE_ASPECT_FILL,
                     RendererCommon.ScalingType.SCALE_ASPECT_FIT);
             if (state == RtpEndUserState.CONNECTED) {
-                binding.appBarLayout.setVisibility(View.GONE);
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                binding.identity.setVisibility(View.GONE);
+                binding.appBarLayout.setVisibility(isPictureInPicture() ? View.GONE : View.VISIBLE);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 binding.remoteVideoWrapper.setVisibility(View.VISIBLE);
             } else {
                 binding.appBarLayout.setVisibility(View.VISIBLE);
@@ -1325,24 +1298,6 @@ public class RtpSessionActivity extends XmppActivity
         final JingleRtpConnection rtpConnection = requireRtpConnection();
         if (rtpConnection.setMicrophoneEnabled(true)) {
             updateInCallButtonConfiguration();
-        }
-    }
-
-    private void switchToEarpiece(final View view) {
-        try {
-            requireCallIntegration().setAudioDevice(CallIntegration.AudioDevice.EARPIECE);
-            acquireProximityWakeLock();
-        } catch (final IllegalStateException e) {
-            Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void switchToSpeaker(final View view) {
-        try {
-            requireCallIntegration().setAudioDevice(CallIntegration.AudioDevice.SPEAKER_PHONE);
-            releaseProximityWakeLock();
-        } catch (final IllegalStateException e) {
-            Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1408,13 +1363,13 @@ public class RtpSessionActivity extends XmppActivity
         final String withExtra =
                 currentIntent == null ? null : currentIntent.getStringExtra(EXTRA_WITH);
         final var account = extractAccount(currentIntent);
-        if (withExtra == null) {
+        if (withExtra == null || xmppConnectionService == null) {
             throw new IllegalStateException("Current intent has no EXTRA_WITH");
         }
         final var matching =
                 xmppConnectionService
                         .getJingleConnectionManager()
-                        .matchingProposal(account, Jid.of(withExtra));
+                        .matchingProposal(account, Jid.ofEscaped(withExtra));
         if (matching.isPresent()) {
             return matching.get();
         }
@@ -1424,6 +1379,11 @@ public class RtpSessionActivity extends XmppActivity
     @Override
     public void onJingleRtpConnectionUpdate(
             Account account, Jid with, final String sessionId, RtpEndUserState state) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            runOnUiThread(() -> onJingleRtpConnectionUpdate(account, with, sessionId, state));
+            return;
+        }
+        if (isFinishing() || isDestroyed()) return;
         Log.d(Config.LOGTAG, "onJingleRtpConnectionUpdate(" + state + ")");
         if (END_CARD.contains(state)) {
             Log.d(Config.LOGTAG, "end card reached");
@@ -1480,48 +1440,36 @@ public class RtpSessionActivity extends XmppActivity
     public void onAudioDeviceChanged(
             final CallIntegration.AudioDevice selectedAudioDevice,
             final Set<CallIntegration.AudioDevice> availableAudioDevices) {
-        Log.d(
-                Config.LOGTAG,
-                "onAudioDeviceChanged in activity: selected:"
-                        + selectedAudioDevice
-                        + ", available:"
-                        + availableAudioDevices);
-        try {
-            final OngoingRtpSession ongoingRtpSession = requireOngoingRtpSession();
-            final RtpEndUserState endUserState;
-            if (ongoingRtpSession instanceof JingleRtpConnection jingleRtpConnection) {
-                endUserState = jingleRtpConnection.getEndUserState();
-            } else {
-                // for session proposals all end user states are functionally the same
-                endUserState = RtpEndUserState.RINGING;
-            }
-            final Set<Media> media = ongoingRtpSession.getMedia();
-            if (END_CARD.contains(endUserState)) {
-                Log.d(
-                        Config.LOGTAG,
-                        "onAudioDeviceChanged() nothing to do because end card has been reached");
-            } else {
-                if (Media.audioOnly(media)
-                        && STATES_SHOWING_SPEAKER_CONFIGURATION.contains(endUserState)) {
-                    final CallIntegration callIntegration = requireCallIntegration();
-                    updateInCallButtonConfigurationSpeaker(
-                            callIntegration.getSelectedAudioDevice(),
-                            callIntegration.getAudioDevices().size());
-                }
-                Log.d(
-                        Config.LOGTAG,
-                        "put proximity wake lock into proper state after device update");
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || isPictureInPicture() || displayedState == null
+                    || !(STATES_SHOWING_SPEAKER_CONFIGURATION.contains(displayedState)
+                    || displayedState == RtpEndUserState.INCOMING_CONTENT_ADD)) return;
+            if (audioDialog != null) audioDialog.dismiss();
+            updateAudioRoute(selectedAudioDevice, availableAudioDevices);
+            if (emptyReference(rtpConnectionReference) || Media.audioOnly(getMedia())) {
                 putProximityWakeLockInProperState(selectedAudioDevice);
+            } else {
+                releaseProximityWakeLock();
             }
-        } catch (final IllegalStateException e) {
-            Log.d(Config.LOGTAG, "RTP connection was not available when audio device changed");
-        }
+        });
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean pip, @NonNull Configuration configuration) {
+        super.onPictureInPictureModeChanged(pip, configuration);
+        if (binding == null || emptyReference(rtpConnectionReference)) return;
+        final var connection = requireRtpConnection();
+        final var state = connection.getEndUserState();
+        updateButtonConfiguration(state, connection.getMedia(), connection.getPendingContentAddition());
+        updateVerifiedShield(connection.isVerified() && STATES_SHOWING_SWITCH_TO_CHAT.contains(state));
+        updateVideoViews(state);
+        updateCallDuration();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putBoolean("dialpad_visible", binding.dialpad.getVisibility() == View.VISIBLE);
+        outState.putBoolean("dialpad_visible", binding.dialpadPanel.getVisibility() == View.VISIBLE);
     }
 
     private void updateRtpSessionProposalState(
