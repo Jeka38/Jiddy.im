@@ -966,6 +966,25 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
         return counts;
     }
 
+    /**
+     * Reactors grouped by emoji for the given message, taking the latest carrier per reactor.
+     * Each list contains one carrier per reactor who used that emoji.
+     */
+    public Map<String, List<Message>> getReactionReactors(final Message target) {
+        final Map<String, List<Message>> result = new HashMap<>();
+        for (final Message carrier : getReactionCarriers(target)) {
+            for (final String emoji : carrier.getReactionEmojis()) {
+                List<Message> reactors = result.get(emoji);
+                if (reactors == null) {
+                    reactors = new ArrayList<>();
+                    result.put(emoji, reactors);
+                }
+                reactors.add(carrier);
+            }
+        }
+        return result;
+    }
+
     /** True when at least one reactor (other than us) left a reaction on the message. */
     public boolean hasReactions(final Message target) {
         return !getReactionCarriers(target).isEmpty();

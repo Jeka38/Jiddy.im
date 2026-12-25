@@ -134,6 +134,7 @@ import eu.siacs.conversations.entities.Transferable;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.parser.IqParser;
 import eu.siacs.conversations.services.AudioPlayer;
+import eu.siacs.conversations.services.AvatarService;
 import eu.siacs.conversations.services.MessageArchiveService;
 import eu.siacs.conversations.services.NotificationService;
 import eu.siacs.conversations.services.XmppConnectionService;
@@ -145,6 +146,7 @@ import eu.siacs.conversations.ui.text.DividerSpan;
 import eu.siacs.conversations.ui.text.QuoteSpan;
 import eu.siacs.conversations.ui.util.AvatarWorkerTask;
 import eu.siacs.conversations.ui.util.MyLinkify;
+import eu.siacs.conversations.ui.util.ReactionDetailsDialog;
 import eu.siacs.conversations.ui.util.QuoteHelper;
 import eu.siacs.conversations.ui.util.ShareUtil;
 import eu.siacs.conversations.ui.util.StyledAttributes;
@@ -376,22 +378,51 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             return;
         }
         final Conversation conversation = (Conversation) message.getConversation();
-        final Map<String, Integer> counts = conversation.getReactionCounts(message);
+        final Map<String, List<Message>> reactorsByEmoji = conversation.getReactionReactors(message);
         final Set<String> own = conversation.getOwnReactionEmojis(message);
         viewHolder.reactions.removeAllViews();
-        if (counts.isEmpty()) {
+        if (reactorsByEmoji.isEmpty()) {
             viewHolder.reactions.setVisibility(View.GONE);
             return;
         }
         viewHolder.reactions.setVisibility(View.VISIBLE);
         final float density = metrics.density;
-        for (final Map.Entry<String, Integer> entry : counts.entrySet()) {
-            final boolean isOwn = own.contains(entry.getKey());
-            final TextView chip = new TextView(activity);
-            final String label = entry.getValue() > 1 ? entry.getKey() + " " + entry.getValue() : entry.getKey();
-            chip.setText(label);
-            chip.setTextSize(13);
-            chip.setPadding((int) (8 * density), (int) (3 * density), (int) (8 * density), (int) (3 * density));
+        final List<Map.Entry<String, List<Message>>> entries = new ArrayList<>(reactorsByEmoji.entrySet());
+        Collections.sort(entries, (a, b) -> Integer.compare(b.getValue().size(), a.getValue().size()));
+        for (final Map.Entry<String, List<Message>> entry : entries) {
+            final String emoji = entry.getKey();
+            final List<Message> reactors = entry.getValue();
+            final boolean isOwn = own.contains(emoji);
+            final LinearLayout chip = new LinearLayout(activity);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            chip.setPadding((int) (6 * density), (int) (3 * density), (int) (8 * density), (int) (3 * density));
+
+            final int avatarSize = (int) (18 * density);
+            final int overlap = (int) (6 * density);
+            final int maxAvatars = Math.min(2, reactors.size());
+            for (int i = 0; i < maxAvatars; i++) {
+                final ReactionDetailsDialog.Reactor reactor = ReactionDetailsDialog.resolve(activity, conversation, reactors.get(i));
+                final eu.siacs.conversations.ui.widget.AvatarView avatar = new eu.siacs.conversations.ui.widget.AvatarView(activity);
+                final LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(avatarSize, avatarSize);
+                if (i > 0) {
+                    ap.setMarginStart(-overlap);
+                }
+                ap.setMarginEnd(i == maxAvatars - 1 ? (int) (4 * density) : 0);
+                avatar.setLayoutParams(ap);
+                avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                loadReactionAvatar(avatar, reactor);
+                chip.addView(avatar);
+            }
+
+            final TextView label = new TextView(activity);
+            final String text = reactors.size() > 1 ? emoji + " " + reactors.size() : emoji;
+            label.setText(text);
+            label.setTextSize(13);
+            label.setIncludeFontPadding(false);
+            label.setTextColor(StyledAttributes.getColor(activity, isOwn ? R.attr.colorAccent : R.attr.text_Color_Main));
+            chip.addView(label);
+
             final android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
             background.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
             background.setCornerRadius(14 * density);
@@ -400,14 +431,12 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 background.setStroke((int) Math.max(1, density), StyledAttributes.getColor(activity, R.attr.colorAccent));
             }
             chip.setBackground(background);
-            chip.setTextColor(StyledAttributes.getColor(activity, isOwn ? R.attr.colorAccent : R.attr.text_Color_Main));
             final FlowLayout.LayoutParams params = new FlowLayout.LayoutParams(
                     FlowLayout.LayoutParams.WRAP_CONTENT, FlowLayout.LayoutParams.WRAP_CONTENT);
             params.setMargins(0, 0, (int) (4 * density), (int) (4 * density));
             chip.setLayoutParams(params);
             chip.setClickable(true);
             chip.setFocusable(true);
-            final String emoji = entry.getKey();
             chip.setOnClickListener(v -> toggleReaction(message, emoji));
             viewHolder.reactions.addView(chip);
         }
@@ -517,6 +546,23 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         if (mConversationFragment != null) {
             mConversationFragment.sendQuickAction(message, id);
         }
+    }
+
+    private void loadReactionAvatar(final eu.siacs.conversations.ui.widget.AvatarView imageView,
+                                    final ReactionDetailsDialog.Reactor reactor) {
+        if (reactor.avatarable != null) {
+            AvatarWorkerTask.loadAvatar(reactor.avatarable, imageView, R.dimen.avatar_on_status_message);
+            return;
+        }
+        final AvatarService avatarService = activity == null ? null : activity.avatarService();
+        if (avatarService == null) {
+            imageView.setImageDrawable(null);
+            return;
+        }
+        final Drawable drawable = avatarService.get(reactor.name, reactor.seed,
+                (int) activity.getResources().getDimension(R.dimen.avatar_on_status_message), false);
+        imageView.setImageDrawable(drawable);
+        imageView.setBackgroundColor(0x00000000);
     }
 
     private void toggleReaction(final Message message, final String emoji) {

@@ -36,13 +36,13 @@ public final class ReactionDetailsDialog {
     private ReactionDetailsDialog() {
     }
 
-    private static final class Reactor {
-        final String name;
-        final String emojis;
-        final AvatarService.Avatarable avatarable;
-        final String seed;
+    public static final class Reactor {
+        public final String name;
+        public final String emojis;
+        public final AvatarService.Avatarable avatarable;
+        public final String seed;
 
-        Reactor(String name, String emojis, AvatarService.Avatarable avatarable, String seed) {
+        public Reactor(String name, String emojis, AvatarService.Avatarable avatarable, String seed) {
             this.name = name;
             this.emojis = emojis;
             this.avatarable = avatarable;
@@ -73,7 +73,7 @@ public final class ReactionDetailsDialog {
                 .show();
     }
 
-    private static Reactor resolve(final Context context, final Conversation conversation, final Message carrier) {
+    public static Reactor resolve(final Context context, final Conversation conversation, final Message carrier) {
         final boolean isSelf = carrier.getStatus() > Message.STATUS_RECEIVED;
         final Jid counterpart = carrier.getCounterpart();
         final Set<String> emojis = carrier.getReactionEmojis();

@@ -1,6 +1,7 @@
 ### Changelog
 
 #### Version 1.0.21
+* show reactor avatars next to message reactions (up to two avatars per reaction)
 * redesign the 1:1 call screen: a Muji-style bottom bar for microphone, camera, hang up, audio route and More (camera switch, whiteboard, dialpad)
 * fix missing audio route selection in video calls and a no-op audio button when a wired headset is connected
 * show the same contact avatar in chats, group participant lists and profile details
