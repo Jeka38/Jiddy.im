@@ -8340,11 +8340,12 @@ public class XmppConnectionService extends Service {
      * thread (it performs one HTTP request), and is a no-op when the user turned the check off or the
      * app was installed by a store.
      *
-     * <p>The check runs at most once per {@link Config#UPDATE_CHECK_TIMER}: the daily alarm and the
-     * "run on startup" call both consult the same stamp, which is also refreshed when the user
-     * dismisses the update offer. That keeps the service restarts from hitting GitHub (60
-     * unauthenticated requests an hour) and makes a declined update stay declined for a day. A
-     * manual re-enable bypasses the stamp so the user can ask for a check right now.
+     * <p>The check runs at most once per {@link Config#UPDATE_CHECK_TIMER}: the scheduled alarm and
+     * the "run on startup" call both consult the same stamp. The stamp is also refreshed when the
+     * user dismisses the update offer, which postpones the next offer by
+     * {@link Config#UPDATE_POSTPONE_TIMER}. That keeps service restarts from hitting GitHub (60
+     * unauthenticated requests an hour) and makes a declined update stay declined for the postpone
+     * interval. A manual re-enable bypasses the stamp so the user can ask for a check right now.
      *
      * @param trigger what asked for the check ({@code "alarm"}, {@code "startup"}, {@code "enabled"})
      */
@@ -8377,8 +8378,8 @@ public class XmppConnectionService extends Service {
     private final AtomicBoolean updateCheckInProgress = new AtomicBoolean(false);
 
     /**
-     * Arms the daily release check. Unlike the export alarm this needs no exact time, so
-     * {@code setInexactRepeating} is enough and the system may batch it with other wake-ups. The
+     * Arms the next release check. Unlike the export alarm this needs no exact time, so a single
+     * {@code setAndAllowWhileIdle} is enough and the system may batch it with other wake-ups. The
      * alarm targets {@link EventReceiver} (the same route auto-presence takes), which starts the
      * service and lets {@link #onStartCommand} run the check.
      */
@@ -8391,10 +8392,11 @@ public class XmppConnectionService extends Service {
         if (alarmManager == null) {
             return;
         }
-        // One shot, aimed at "the last check plus a day" rather than at "now plus a day": the stamp
-        // also moves when the user dismisses the update offer, so re-arming from it keeps the promise
-        // that a declined update is asked about again only after a full day. The check itself re-arms
-        // the next one, which is what turns the single shot into a daily repeat.
+        // One shot, aimed at "the last check plus the check interval" rather than at "now plus the
+        // interval": the stamp also moves when the user dismisses the update offer, so re-arming from
+        // it keeps the promise that a declined update is asked about again only after the full
+        // postpone interval. The check itself re-arms the next one, which is what turns the single
+        // shot into a repeating schedule.
         final long interval = TimeUnit.SECONDS.toMillis(Config.UPDATE_CHECK_TIMER);
         final long due = UpdateService.lastCheck(this) + interval;
         final long triggerAt = Math.max(due, System.currentTimeMillis() + 60_000L);

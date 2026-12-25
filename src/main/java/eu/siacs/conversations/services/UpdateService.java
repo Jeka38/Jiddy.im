@@ -76,14 +76,27 @@ public class UpdateService {
     }
 
     /**
-     * Starts the "next check is due" window over. Called when a check runs, and when the user
-     * dismisses the update offer: declining once must silence the offer for a full
-     * {@link Config#UPDATE_CHECK_TIMER}, otherwise a service restart would ask again within minutes.
+     * Starts the "next check is due" window over. Called when a check runs, so the next automatic
+     * check happens after {@link Config#UPDATE_CHECK_TIMER}.
      */
     public static void noteCheck(final Context context) {
         PreferenceManager.getDefaultSharedPreferences(context)
                 .edit()
                 .putLong(PREF_LAST_CHECK, System.currentTimeMillis())
+                .apply();
+    }
+
+    /**
+     * Pushes the next check a full postpone interval away. Used when the user dismisses the update
+     * offer: declining once must silence the offer for {@link Config#UPDATE_POSTPONE_TIMER}.
+     */
+    public static void notePostponed(final Context context) {
+        final long delay = TimeUnit.SECONDS.toMillis(Config.UPDATE_POSTPONE_TIMER)
+                - TimeUnit.SECONDS.toMillis(Config.UPDATE_CHECK_TIMER);
+        final long anchor = System.currentTimeMillis() + delay;
+        PreferenceManager.getDefaultSharedPreferences(context)
+                .edit()
+                .putLong(PREF_LAST_CHECK, anchor)
                 .apply();
     }
 

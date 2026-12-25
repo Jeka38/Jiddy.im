@@ -1,6 +1,7 @@
 ### Changelog
 
 #### Version 1.0.21
+* check for updates every 6 hours; if the update offer is dismissed, ask again after 24 hours
 * show reactor avatars next to message reactions (up to two avatars per reaction)
 * redesign the 1:1 call screen: a Muji-style bottom bar for microphone, camera, hang up, audio route and More (camera switch, whiteboard, dialpad)
 * fix missing audio route selection in video calls and a no-op audio button when a wired headset is connected

@@ -222,11 +222,11 @@ public class UpdaterActivity extends XmppActivity {
         return out.length() == 0 ? null : out.toString();
     }
 
-    /** Pushes the next check a full interval away and clears the notification. */
+    /** Pushes the next check a full postpone interval away and clears the notification. */
     private void postpone() {
         Log.d(Config.LOGTAG, "AppUpdater: update offer dismissed, next check in "
-                + Config.UPDATE_CHECK_TIMER + "s");
-        UpdateService.noteCheck(this);
+                + Config.UPDATE_POSTPONE_TIMER + "s");
+        UpdateService.notePostponed(this);
         NotificationManagerCompat.from(this).cancel(NotificationService.UPDATE_NOTIFICATION_ID);
         if (xmppConnectionService != null) {
             xmppConnectionService.scheduleUpdateCheck();
