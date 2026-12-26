@@ -47,6 +47,9 @@ import eu.siacs.conversations.utils.FileUtils;
 public final class ClientIconSet {
     private static final String ICONDEF_FILE = "icondef.xml";
     private static final String DIRECTORY = "client_icons";
+    private static final String DEFAULT_DIRECTORY = "client_icons_default";
+    private static final String DEFAULT_PACK_ASSET = "client_icons/full-clients22.jisp";
+    private static final String DEFAULT_PACK_FILE = "full-clients22.jisp";
     private static final String IMPORT_TEMP_SUFFIX = ".import";
     private static final long CHECK_INTERVAL_MS = 1000L;
     private static final int MAX_ICON_BYTES = 2 * 1024 * 1024;
@@ -69,6 +72,7 @@ public final class ClientIconSet {
 
     private ClientIconSet(final Context context) {
         this.context = context.getApplicationContext();
+        ensureBundledPack();
         this.signature = computeSignature();
         loadExternal();
     }
@@ -89,6 +93,50 @@ public final class ClientIconSet {
     /** App-private folder where an icon pack picked in the settings is imported. */
     public static File getImportedDirectory(final Context context) {
         return new File(context.getFilesDir(), DIRECTORY);
+    }
+
+    /** App-private folder holding the bundled default Psi+ icon pack. */
+    private static File getDefaultDirectory(final Context context) {
+        return new File(context.getFilesDir(), DEFAULT_DIRECTORY);
+    }
+
+    /** Extracts the bundled default icon pack once so it can be read as a regular archive. */
+    @Nullable
+    private File ensureBundledPack() {
+        final File directory = getDefaultDirectory(context);
+        final File target = new File(directory, DEFAULT_PACK_FILE);
+        if (target.isFile() && target.length() > 0) {
+            return target;
+        }
+        try {
+            if (!directory.isDirectory() && !directory.mkdirs()) {
+                throw new IOException("Could not create bundled icon directory");
+            }
+            final File temp = new File(directory, DEFAULT_PACK_FILE + IMPORT_TEMP_SUFFIX);
+            if (temp.exists()) {
+                temp.delete();
+            }
+            try (InputStream inputStream = context.getAssets().open(DEFAULT_PACK_ASSET);
+                 FileOutputStream outputStream = new FileOutputStream(temp)) {
+                final byte[] buffer = new byte[8192];
+                int read;
+                while ((read = inputStream.read(buffer)) != -1) {
+                    outputStream.write(buffer, 0, read);
+                }
+            }
+            if (target.exists() && !target.delete()) {
+                temp.delete();
+                throw new IOException("Could not replace bundled icon pack");
+            }
+            if (!temp.renameTo(target)) {
+                temp.delete();
+                throw new IOException("Could not install bundled icon pack");
+            }
+            return target;
+        } catch (IOException e) {
+            Log.w(Config.LOGTAG, "could not load bundled client icon pack", e);
+            return null;
+        }
     }
 
     /**
@@ -300,8 +348,13 @@ public final class ClientIconSet {
         icons.clear();
         iconsByNormalizedName.clear();
         iconKeys.clear();
-        // The app-private imported pack is loaded first; the public Download folder is processed
-        // last and therefore wins on equal matches and on files with the same name.
+        // The bundled Psi+ default pack provides the base icon set. The app-private imported
+        // pack overrides it, and the public Download folder is processed last and therefore wins
+        // on equal matches and on files with the same name.
+        final File bundledPack = ensureBundledPack();
+        if (bundledPack != null) {
+            loadArchive(bundledPack);
+        }
         scanDirectory(getImportedDirectory(context), 0);
         scanDirectory(getExternalDirectory(context), 0);
     }
