@@ -63,7 +63,6 @@
                     android:singleLine="true"
                     android:textAppearance="@style/TextAppearance.Conversations.Body1.Secondary" />
 
-                <!-- Невидимый заполнитель: прижимает иконку клиента к правому краю строки. -->
                 <View
                     android:layout_width="0dp"
                     android:layout_height="1dp"
@@ -84,13 +83,6 @@
                         android:layout_width="16dp"
                         android:layout_height="16dp"
                         android:contentDescription="@string/client_icon" />
-
-                    <TextView
-                        android:id="@+id/client_version"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:textAppearance="@style/TextAppearance.Conversations.Body1.Secondary" />
                 </LinearLayout>
             </LinearLayout>
 

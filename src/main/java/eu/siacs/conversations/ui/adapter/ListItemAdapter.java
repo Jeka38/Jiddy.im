@@ -198,9 +198,6 @@ public class ListItemAdapter extends ArrayAdapter<ListItem> {
         if (contact.getSoftwareVersion() == null && activity.xmppConnectionService != null) {
             activity.xmppConnectionService.fetchVersion(contact.getAccount(), contact.getJid());
         }
-        // Client icon only; the software version string is deliberately not shown in the
-        // contacts list (same as the participants list).
-        viewHolder.clientVersion.setVisibility(View.GONE);
         final boolean applied = ClientIconUtils.applyRosterClientIcon(viewHolder.clientIcon, contact);
         viewHolder.clientInfo.setVisibility(applied ? View.VISIBLE : View.GONE);
     }
@@ -230,7 +227,6 @@ public class ListItemAdapter extends ArrayAdapter<ListItem> {
         private ImageView activeIndicator;
         private View clientInfo;
         private ImageView clientIcon;
-        private TextView clientVersion;
         private View inner;
 
 
@@ -247,7 +243,6 @@ public class ListItemAdapter extends ArrayAdapter<ListItem> {
             viewHolder.activeIndicator = binding.userActiveIndicator;
             viewHolder.clientInfo = binding.clientInfo;
             viewHolder.clientIcon = binding.clientIcon;
-            viewHolder.clientVersion = binding.clientVersion;
             viewHolder.inner = binding.inner;
             binding.getRoot().setTag(viewHolder);
             return viewHolder;

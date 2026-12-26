@@ -29,6 +29,7 @@ import android.preference.ListPreference;
 import android.preference.Preference;
 import android.preference.PreferenceCategory;
 import android.preference.PreferenceManager;
+import android.preference.PreferenceGroup;
 import android.preference.PreferenceScreen;
 import android.preference.SwitchPreference;
 import android.provider.OpenableColumns;
@@ -76,6 +77,7 @@ import eu.siacs.conversations.entities.Presence;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.services.MemorizingTrustManager;
 import eu.siacs.conversations.ui.util.StyledAttributes;
+import eu.siacs.conversations.ui.util.ClientIconSet;
 import eu.siacs.conversations.ui.util.ClientIconUtils;
 import eu.siacs.conversations.utils.ChatBackgroundHelper;
 import eu.siacs.conversations.utils.Compatibility;
@@ -145,6 +147,7 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
 
     public static final int REQUEST_IMPORT_GIFS = 0xbf8706;
     public static final int REQUEST_IMPORT_SMILES = 0xbf8707;
+    public static final int REQUEST_IMPORT_CLIENT_ICONS = 0xbf8708;
 
     Preference multiAccountPreference;
     Preference autoMessageExpiryPreference;
@@ -155,6 +158,8 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
     boolean isBundledEmojiChecked;
     boolean isQuickShareAttachmentChoiceChecked = false;
     private SettingsFragment mSettingsFragment;
+    private PreferenceGroup clientIconsParent;
+    private final List<Preference> clientIconPreferences = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -283,6 +288,29 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
                     }
                 }).start();
             }
+        }
+
+        // Import client icons from a Psi+ .jisp or .zip pack
+        if (requestCode == REQUEST_IMPORT_CLIENT_ICONS) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                final Uri uri = data.getData();
+                new Thread(() -> {
+                    try {
+                        final int count = ClientIconSet.importIconSet(this, uri);
+                        ClientIconUtils.notifyUiChanged();
+                        runOnUiThread(() -> {
+                            Toast.makeText(this, getString(R.string.client_icons_import_done, count), Toast.LENGTH_LONG).show();
+                            if (xmppConnectionService != null) {
+                                xmppConnectionService.updateConversationUi();
+                            }
+                        });
+                    } catch (Exception e) {
+                        Log.e(Config.LOGTAG, "Failed to import client icons", e);
+                        runOnUiThread(() -> Toast.makeText(this, R.string.client_icons_import_failed, Toast.LENGTH_LONG).show());
+                    }
+                }).start();
+            }
+            return;
         }
 
         // Import GIFs
@@ -979,13 +1007,40 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             });
         }
 
-        final Preference rescanClientIcons = mSettingsFragment.findPreference("rescan_client_icons");
-        if (rescanClientIcons != null) {
-            rescanClientIcons.setOnPreferenceClickListener(preference -> {
-                final int count = ClientIconUtils.forceRefreshIcons(this);
-                Toast.makeText(this, getString(R.string.rescan_client_icons_done, count), Toast.LENGTH_LONG).show();
+        final Preference importClientIcons = mSettingsFragment.findPreference("import_client_icons");
+        if (importClientIcons != null) {
+            if (!clientIconPreferences.contains(importClientIcons)) {
+                clientIconPreferences.add(importClientIcons);
+            }
+            if (importClientIcons.getParent() != null) {
+                clientIconsParent = importClientIcons.getParent();
+            }
+            importClientIcons.setOnPreferenceClickListener(preference -> {
+                importClientIcons();
                 return true;
             });
+        }
+        final Preference rescanClientIcons = mSettingsFragment.findPreference("rescan_client_icons");
+        if (rescanClientIcons != null) {
+            if (!clientIconPreferences.contains(rescanClientIcons)) {
+                clientIconPreferences.add(rescanClientIcons);
+            }
+            if (rescanClientIcons.getParent() != null) {
+                clientIconsParent = rescanClientIcons.getParent();
+            }
+            rescanClientIcons.setOnPreferenceClickListener(preference -> {
+                reloadClientIcons();
+                return true;
+            });
+        }
+        if (clientIconsParent != null) {
+            final boolean showClientIcons = PreferenceManager.getDefaultSharedPreferences(this)
+                    .getBoolean(SHOW_CLIENT_ICONS, getResources().getBoolean(R.bool.show_client_icons));
+            if (!showClientIcons) {
+                for (Preference preference : clientIconPreferences) {
+                    clientIconsParent.removePreference(preference);
+                }
+            }
         }
 
         final Preference importOwnGifs = mSettingsFragment.findPreference("import_own_gifs");
@@ -1029,6 +1084,25 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("application/zip");
         startActivityForResult(Intent.createChooser(intent, "Select ZIP archive"), REQUEST_IMPORT_SMILES);
+    }
+
+    private void importClientIcons() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(Intent.createChooser(intent, getString(R.string.select_client_icons_pack)), REQUEST_IMPORT_CLIENT_ICONS);
+    }
+
+    private void reloadClientIcons() {
+        new Thread(() -> {
+            final int count = ClientIconUtils.forceRefreshIcons(getApplicationContext());
+            runOnUiThread(() -> {
+                Toast.makeText(this, getString(R.string.rescan_client_icons_done, count), Toast.LENGTH_LONG).show();
+                if (xmppConnectionService != null) {
+                    xmppConnectionService.updateConversationUi();
+                }
+            });
+        }).start();
     }
 
     private void updateTheme() {
@@ -1197,6 +1271,25 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             reconnectAccounts();
         } else if (name.equals("play_gif_inside")) {
             reconnectAccounts();
+        } else if (name.equals(SHOW_CLIENT_ICONS)) {
+            final boolean show = preferences.getBoolean(name, getResources().getBoolean(R.bool.show_client_icons));
+            if (clientIconsParent != null) {
+                if (show) {
+                    for (Preference preference : clientIconPreferences) {
+                        if (clientIconsParent.findPreference((String) preference.getKey()) == null) {
+                            clientIconsParent.addPreference(preference);
+                        }
+                    }
+                } else {
+                    for (Preference preference : clientIconPreferences) {
+                        clientIconsParent.removePreference(preference);
+                    }
+                }
+            }
+            ClientIconUtils.notifyUiChanged();
+            if (xmppConnectionService != null) {
+                xmppConnectionService.updateConversationUi();
+            }
         } else if (name.equals(SHOW_LINKS_INSIDE) || name.equals("show_less_avatars") || name.equals(SHOW_HTTP_UPLOAD_DESCRIPTION)) {
             refreshUiReal();
         } else if (name.equals(CHECK_FOR_UPDATES)) {

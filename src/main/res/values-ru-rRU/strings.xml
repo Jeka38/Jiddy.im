@@ -874,6 +874,17 @@
     <string name="pref_enable_smiles_summary">Заменить стандартный выбор эмодзи на свои смайлы</string>
     <string name="smiles">Смайлы</string>
     <string name="smiles_imported">Смайлы импортированы</string>
+    <string name="pref_show_client_icons">Показывать иконки клиентов</string>
+    <string name="pref_show_client_icons_summary">Показывать иконки клиентов контактов в ростере и списке участников</string>
+    <string name="client_icon">Иконка клиента</string>
+    <string name="import_client_icons">Загрузить набор иконок клиентов</string>
+    <string name="import_client_icons_summary">Импортировать набор иконок Psi+ (.jisp или .zip)</string>
+    <string name="select_client_icons_pack">Выберите набор иконок клиентов</string>
+    <string name="client_icons_import_done">Загружено иконок клиентов: %1$d</string>
+    <string name="client_icons_import_failed">Не удалось импортировать набор иконок</string>
+    <string name="rescan_client_icons">Перезагрузить иконки клиентов</string>
+    <string name="rescan_client_icons_summary">Перечитать импортированный набор и Download/Jiddy/client_icons</string>
+    <string name="rescan_client_icons_done">Загружено иконок клиентов: %1$d</string>
     <string name="pref_prefer_xmpp_avatar">Предпочитаемый аватар XMPP</string>
     <string name="pref_prefer_xmpp_avatar_summary">Предпочитать XMPP-аватар пользователя аватару из адресной книги</string>
     <string name="pref_presence_settings">Доступность</string>
@@ -988,9 +999,6 @@
     <string name="pref_use_colored_muc_names_summary">Раскрасить ники в конференциях как фон аватара по умолчанию.</string>
     <string name="pref_use_colored_names_to_indicate_status">Расцветка имен показывает статус</string>
     <string name="pref_use_colored_names_to_indicate_status_summary">Раскрасить имена контактов для индикации статуса контакта</string>
-    <string name="pref_show_client_icons">Показывать иконки клиентов</string>
-    <string name="pref_show_client_icons_summary">Показывать иконки клиентов контактов в ростере и списке участников</string>
-    <string name="client_icon">Иконка клиента</string>
     <string name="pref_use_i2p">Соединение через I2P</string>
     <string name="pref_use_i2p_summary">Направить все соединения через сеть I2P. Требуется I2P клиент</string>
     <string name="pref_use_proxy65">Использовать Proxy65 для передачи файлов</string>
@@ -1663,9 +1671,6 @@
     <string name="reset_smiles_pack">Сбросить набор смайлов</string>
     <string name="reset_smiles_pack_summary">Удалить импортированные смайлы и снова использовать встроенные</string>
     <string name="smiles_reset_done">Встроенные смайлы восстановлены</string>
-    <string name="rescan_client_icons">Перезагрузить иконки клиентов</string>
-    <string name="rescan_client_icons_summary">Перечитать набор из Download/Jiddy/client_icons</string>
-    <string name="rescan_client_icons_done">Загружено иконок клиентов: %1$d</string>
     <string name="failed_to_delete_gif">Не удалось удалить GIF</string>
     <string name="pref_accept_invites_from_strangers">Приглашения от незнакомцев</string>
     <string name="pref_accept_invites_from_strangers_summary">Принимайте приглашения в групповые чаты от незнакомцев</string>

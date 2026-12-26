@@ -3,8 +3,9 @@ package eu.siacs.conversations.ui.adapter;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.IntentSender;
-import android.graphics.drawable.Drawable;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
+import android.preference.PreferenceManager;
 import android.view.ContextMenu;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -36,7 +37,6 @@ import eu.siacs.conversations.ui.util.ClientIconUtils;
 import eu.siacs.conversations.ui.util.MucDetailsContextMenuHelper;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.xmpp.Jid;
-import android.preference.PreferenceManager;
 
 public class UserAdapter extends ListAdapter<Object, RecyclerView.ViewHolder> implements View.OnCreateContextMenuListener {
 
@@ -275,14 +275,13 @@ public class UserAdapter extends ListAdapter<Object, RecyclerView.ViewHolder> im
             viewHolder.binding.tags.setVisibility(View.GONE);
         }
         final SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(viewHolder.binding.getRoot().getContext());
-        final boolean showClientIcons = preferences.getBoolean(SettingsActivity.SHOW_CLIENT_ICONS, viewHolder.binding.getRoot().getResources().getBoolean(R.bool.show_client_icons));
+        final boolean showClientIcons = preferences.getBoolean(SettingsActivity.SHOW_CLIENT_ICONS,
+                viewHolder.binding.getRoot().getResources().getBoolean(R.bool.show_client_icons));
         final XmppActivity activity = XmppActivity.find(viewHolder.binding.getRoot());
         final XmppConnectionService service = activity == null ? null : activity.xmppConnectionService;
         if (showClientIcons && user.isOnline() && user.getSoftwareVersion() == null && service != null && user.getFullJid() != null) {
             service.fetchVersion(user.getAccount(), user.getFullJid());
         }
-        // Client icon is rendered below the user's tags; the client version is not shown in the
-        // participants list.
         final boolean applied = showClientIcons && ClientIconUtils.applyMucUserClientIcon(viewHolder.binding.clientIcon, user);
         viewHolder.binding.clientInfo.setVisibility(applied ? View.VISIBLE : View.GONE);
     }

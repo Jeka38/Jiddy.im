@@ -715,9 +715,35 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
     public synchronized void setBody(Spanned span) {
         final SpannableStringBuilder text = span == null ? null : plainEditorText(span);
+        if (text != null) {
+            convertFencedCode(text);
+        }
         setBody(text == null ? null : text.toString());
         final List<MessageMarkup.Mark> marks = text == null ? java.util.Collections.emptyList() : MarkupSpan.collect(text);
         replaceMarkup(marks.isEmpty() ? null : MessageMarkup.build(marks));
+    }
+
+    /**
+     * Turns authored {@code ```} fences into XEP-0394 {@code <bcode/>} editor spans and removes
+     * the fence lines from the body copy, so the code travels in {@code <markup/>} like any other
+     * code block. The editor itself is untouched; inline directives other than fences are kept.
+     */
+    private static void convertFencedCode(final SpannableStringBuilder text) {
+        final String source = text.toString();
+        final List<FencedCode.Block> blocks = FencedCode.parse(source);
+        if (blocks.isEmpty()) {
+            return;
+        }
+        final FencedCode.Stripped stripped = FencedCode.strip(source, blocks);
+        for (int i = blocks.size() - 1; i >= 0; i--) {
+            final FencedCode.Block block = blocks.get(i);
+            text.delete(block.closeStart, block.closeEnd);
+            text.delete(block.openStart, block.openEnd);
+        }
+        for (final FencedCode.CodeRange range : stripped.ranges) {
+            text.setSpan(new MarkupSpan.Editor(MessageMarkup.Type.CODE_BLOCK, range.language),
+                    range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
     }
 
     public synchronized void replaceMarkup(@Nullable Element markup) {
@@ -1400,33 +1426,49 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     /** Local code detection applies only to plain messages with no explicit markup. */
     private static void renderPlainCode(SpannableStringBuilder body) {
         final String plainBody = body.toString();
-        if (!plainBody.contains("```")) {
-            // Prose and code can share a line ("вап private void f() {"). The card is drawn by a
-            // LineBackgroundSpan, which paints its whole line, so the prose would sit on the card no
-            // matter how narrow the span is. Move the code onto its own line: a real newline renders
-            // as a break and never as a character, which is exactly the requested separation.
-            final List<int[]> inserted = new ArrayList<>();
-            for (final CodeLanguage.Range range : CodeLanguage.codeRanges(plainBody)) {
-                final int lineBegin = plainBody.lastIndexOf('\n', range.start - 1) + 1;
-                if (range.start > lineBegin
-                        && !plainBody.substring(lineBegin, range.start).trim().isEmpty()) {
-                    inserted.add(new int[]{range.start});
-                }
-            }
-            // Insert from the end so the earlier offsets stay valid.
-            for (int i = inserted.size() - 1; i >= 0; i--) {
-                body.insert(inserted.get(i)[0], "\n");
-            }
-            // The body changed, so the ranges have to be recomputed against it.
-            for (final CodeLanguage.Range range : CodeLanguage.codeRanges(body.toString())) {
-                if (range.start >= 0 && range.end <= body.length() && range.end > range.start) {
-                    final String code = body.subSequence(range.start, range.end).toString();
+        if (plainBody.contains("```")) {
+            final List<FencedCode.Block> blocks = FencedCode.parse(plainBody);
+            if (!blocks.isEmpty()) {
+                // A pasted fenced listing is rendered as a code card with the language written on
+                // its opening fence; the fence lines are directives, not content, so they go away.
+                final FencedCode.Stripped stripped = FencedCode.strip(plainBody, blocks);
+                body.clear();
+                body.append(stripped.text);
+                for (final FencedCode.CodeRange range : stripped.ranges) {
                     body.setSpan(
-                            new CodeBlockSpan(CodeLanguage.detect(code)),
+                            new CodeBlockSpan(range.language),
                             range.start,
                             range.end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
+                return;
+            }
+        }
+        // Prose and code can share a line ("вап private void f() {"). The card is drawn by a
+        // LineBackgroundSpan, which paints its whole line, so the prose would sit on the card no
+        // matter how narrow the span is. Move the code onto its own line: a real newline renders
+        // as a break and never as a character, which is exactly the requested separation.
+        final List<int[]> inserted = new ArrayList<>();
+        for (final CodeLanguage.Range range : CodeLanguage.codeRanges(plainBody)) {
+            final int lineBegin = plainBody.lastIndexOf('\n', range.start - 1) + 1;
+            if (range.start > lineBegin
+                    && !plainBody.substring(lineBegin, range.start).trim().isEmpty()) {
+                inserted.add(new int[]{range.start});
+            }
+        }
+        // Insert from the end so the earlier offsets stay valid.
+        for (int i = inserted.size() - 1; i >= 0; i--) {
+            body.insert(inserted.get(i)[0], "\n");
+        }
+        // The body changed, so the ranges have to be recomputed against it.
+        for (final CodeLanguage.Range range : CodeLanguage.codeRanges(body.toString())) {
+            if (range.start >= 0 && range.end <= body.length() && range.end > range.start) {
+                final String code = body.subSequence(range.start, range.end).toString();
+                body.setSpan(
+                        new CodeBlockSpan(CodeLanguage.detect(code)),
+                        range.start,
+                        range.end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
     }

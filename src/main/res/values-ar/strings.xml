@@ -323,9 +323,6 @@
     <string name="pref_use_indicate_received_summary">سيتم وضع علامة على الرسائل المستلمة بعلامة تحقق إذا تم دعم ذلك</string>
     <string name="pref_use_send_button_to_indicate_status_summary">تلوين زر الإرسال للإشارة إلى حالة الاتصال</string>
     <string name="pref_use_colored_names_to_indicate_status_summary">تلون أسماء جهات الاتصال للإشارة إلى حالة جهة الاتصال</string>
-    <string name="pref_show_client_icons">عرض أيقونات العميل</string>
-    <string name="pref_show_client_icons_summary">عرض أيقونات جهة اتصال العميل في القائمة والقائمة المشاركة</string>
-    <string name="client_icon">أيقونة العميل</string>
     <string name="pref_expert_options_other">آخر</string>
     <string name="pref_autojoin">المزامنة مع العلامات المرجعية</string>
     <string name="pref_autojoin_summary">انضم وارحل من الغرف وفقًا لعلامة الانضمام التلقائي في إشاراتك المرجعية.</string>
@@ -1508,9 +1505,6 @@
     <string name="reset_smiles_pack">إعادة تعيين حزمة الابتسامات</string>
     <string name="reset_smiles_pack_summary">قم بإزالة الابتسامات المستوردة واستخدم الابتسامات المدمجة مرة أخرى</string>
     <string name="smiles_reset_done">تم استعادة الابتسامات المدمجة</string>
-    <string name="rescan_client_icons">إعادة تحميل رموز العميل</string>
-    <string name="rescan_client_icons_summary">أعد قراءة مجموعة الرموز من Download/Jiddy/client_icons</string>
-    <string name="rescan_client_icons_done">تم تحميل أيقونات العميل %1$d</string>
     <string name="pref_accept_invites_from_strangers">دعوات من الغرباء</string>
     <string name="pref_accept_invites_from_strangers_summary">قبول الدعوات إلى المحادثات الجماعية من الغرباء</string>
     <string name="rtp_state_contact_offline">لا يوجد مورد عبر الإنترنت للاتصال</string>

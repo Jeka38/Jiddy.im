@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <bool name="portrait_only">true</bool>
+    <bool name="show_client_icons">true</bool>
     <bool name="enter_is_send">false</bool>
     <bool name="dnd_on_silent_mode">false</bool>
     <bool name="treat_vibrate_as_silent">false</bool>
@@ -29,7 +30,6 @@
     <bool name="display_enter_key">true</bool>
     <bool name="show_dynamic_tags">true</bool>
     <bool name="presence_colored_names">false</bool>
-    <bool name="show_client_icons">true</bool>
     <bool name="use_max_brightness">false</bool>
     <bool name="auto_rotate">false</bool>
     <bool name="use_invidious">false</bool>

@@ -13,7 +13,8 @@
 * tap a quote to jump to the original message and briefly highlight it
 * show a preview directly below each image link, with the rest of the message continuing below the picture
 * select text and choose “Format” to send bold, italics, strikethrough, inline code, code blocks with an optional language, quotes and bulleted or numbered lists (XEP-0394)
-* remove Message Styling (XEP-0393). Formatting characters and code fences now stay literal
+* pasted triple-backtick code blocks (` ```lang ... ``` `) are rendered as a code card with the language header and copy button, and sent as XEP-0394 code blocks
+* remove Message Styling (XEP-0393). Formatting characters other than code fences now stay literal
 * **update checking is immediate and manual too**: enabling "Look for updates" and the new "Check for update" item bypass the daily cooldown, and a found release opens the update offer at once in addition to posting the notification
 * the update offer shows what's new for that release in the device language and the download progress as downloaded / total bytes
 
@@ -95,7 +96,6 @@
 * first Jiddy build: rebranded from Monocles Chat, new icon and chat backgrounds
 * sync MUC private messages sent from another client
 * split MUC participants into registered and unregistered sections
-* hot-swappable Psi+ client iconset
 * Russian `select_all` translation
 
 #### Version 1.9.1.72

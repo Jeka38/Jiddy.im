@@ -58,8 +58,6 @@
                     android:singleLine="true"
                     android:textAppearance="@style/TextAppearance.Conversations.Subhead" />
 
-                <!-- Client icon is shown right after the nickname. The client version is
-                     deliberately omitted in the participants list. -->
                 <LinearLayout
                     android:id="@+id/client_info"
                     android:layout_width="wrap_content"
