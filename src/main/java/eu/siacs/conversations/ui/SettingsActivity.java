@@ -67,6 +67,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.widget.Toast;
 
+import eu.siacs.conversations.BuildConfig;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.crypto.OmemoSetting;
@@ -76,6 +77,7 @@ import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Presence;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.services.MemorizingTrustManager;
+import eu.siacs.conversations.services.UpdateService;
 import eu.siacs.conversations.ui.util.StyledAttributes;
 import eu.siacs.conversations.ui.util.ClientIconSet;
 import eu.siacs.conversations.ui.util.ClientIconUtils;
@@ -858,7 +860,21 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
         if (checkForUpdatesNowPreference != null) {
             checkForUpdatesNowPreference.setOnPreferenceClickListener(preference -> {
                 if (xmppConnectionService != null) {
-                    xmppConnectionService.checkForUpdates("enabled");
+                    xmppConnectionService.checkForUpdates("manual", result -> runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (result.status == UpdateService.Status.UP_TO_DATE) {
+                            ToastCompat.makeText(
+                                    this,
+                                    getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME),
+                                    ToastCompat.LENGTH_LONG).show();
+                        } else if (result.status == UpdateService.Status.FAILED) {
+                            ToastCompat.makeText(this, R.string.update_check_failed, ToastCompat.LENGTH_LONG).show();
+                        } else if (result.status == UpdateService.Status.STORE_MANAGED) {
+                            ToastCompat.makeText(this, R.string.update_check_store_managed, ToastCompat.LENGTH_LONG).show();
+                        }
+                    }));
                     ToastCompat.makeText(this, R.string.checking_for_updates, Toast.LENGTH_SHORT).show();
                 }
                 return true;

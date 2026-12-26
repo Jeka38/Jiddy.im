@@ -15,7 +15,6 @@ import androidx.appcompat.widget.Toolbar;
 import androidx.databinding.DataBindingUtil;
 
 import java.security.SecureRandom;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 
@@ -81,19 +80,26 @@ public class MagicCreateActivity extends XmppActivity implements TextWatcher, Ad
         }
         super.onCreate(savedInstanceState);
         this.binding = DataBindingUtil.setContentView(this, R.layout.activity_magic_create);
-        // Try fetching current providers list
+        // Suggested servers are listed first; keep the server's own suggestion order.
         final List<String> domains = ProviderService.getProviders();
-        Collections.sort(domains, String::compareToIgnoreCase);
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_selectable_list_item, domains);
         try {
             if (new ProviderService().execute().get()) {
-                adapter.notifyDataSetChanged();
+                final List<String> updated = ProviderService.getProviders();
+                if (!updated.isEmpty()) {
+                    domains.clear();
+                    domains.addAll(updated);
+                    adapter.notifyDataSetChanged();
+                }
             }
         } catch (ExecutionException | InterruptedException e) {
             e.printStackTrace();
         }
         // final List<String> domains = Arrays.asList(getResources().getStringArray(R.array.domains));
-        int defaultServer = adapter.getPosition(de.monocles.mod.Config.DOMAIN.getRandomServer());
+        int defaultServer = adapter.getPosition(de.monocles.mod.Config.DOMAIN.getDefaultServer());
+        if (defaultServer < 0) {
+            defaultServer = 0;
+        }
         if (registerFromUri && !useOwnProvider && (this.preAuth != null || domain != null)) {
             binding.server.setEnabled(false);
             binding.server.setVisibility(View.GONE);
@@ -195,14 +201,17 @@ public class MagicCreateActivity extends XmppActivity implements TextWatcher, Ad
     }
 
     private String updateDomain() {
-        String getUpdatedDomain = null;
-        if (domain == null && !useOwnProvider) {
-            getUpdatedDomain = Config.MAGIC_CREATE_DOMAIN;
-        }
         if (useOwnProvider) {
-            getUpdatedDomain = "your-domain.com";
+            return "your-domain.com";
         }
-        return getUpdatedDomain;
+        if (domain != null) {
+            return domain;
+        }
+        final Object selected = binding.server.getSelectedItem();
+        if (selected != null && !selected.toString().isEmpty()) {
+            return selected.toString();
+        }
+        return de.monocles.mod.Config.DOMAIN.getDefaultServer();
     }
 
     @Override
@@ -233,20 +242,18 @@ public class MagicCreateActivity extends XmppActivity implements TextWatcher, Ad
     private void updateFullJidInformation(String username) {
         if (useOwnProvider && !registerFromUri) {
             this.domain = updateDomain();
-        } else if (!registerFromUri && !binding.server.getSelectedItem().toString().isEmpty()) {
-            this.domain = binding.server.getSelectedItem().toString();
+        } else if (!registerFromUri) {
+            final Object selected = binding.server.getSelectedItem();
+            if (selected != null && !selected.toString().isEmpty()) {
+                this.domain = selected.toString();
+            }
         }
         if (username.trim().isEmpty()) {
             binding.fullJid.setVisibility(View.INVISIBLE);
         } else {
             try {
                 binding.fullJid.setVisibility(View.VISIBLE);
-                final Jid jid;
-                if (this.domain == null) {
-                    jid = Jid.ofLocalAndDomainEscaped(username, Config.MAGIC_CREATE_DOMAIN);
-                } else {
-                    jid = Jid.ofLocalAndDomainEscaped(username, this.domain);
-                }
+                final Jid jid = Jid.ofLocalAndDomainEscaped(username, updateDomain());
                 binding.fullJid.setText(getString(R.string.your_full_jid_will_be, jid.toEscapedString()));
             } catch (IllegalArgumentException e) {
                 binding.fullJid.setVisibility(View.INVISIBLE);

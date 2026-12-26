@@ -159,7 +159,7 @@ android {
         targetSdkVersion 34
 
         // versionNameSuffix " -beta_(13.12.2026)" // " beta_(XXXX-XX-XX)" // activate for beta versions
-        versionCode 528
+        versionCode 529
         versionName "1.0.21"
         //resConfigs "en"
 
@@ -170,7 +170,7 @@ android {
         //versionName grgit.describe(always: true)
         buildConfigField("String", "LOGTAG", '"Jiddy"')
         buildConfigField("String", "DOMAIN_LOCK", 'null')
-        buildConfigField("String", "MAGIC_CREATE_DOMAIN", '"monocles.eu"')
+        buildConfigField("String", "MAGIC_CREATE_DOMAIN", 'null')
         buildConfigField("boolean", "SHOW_INTRO", 'false')
         buildConfigField("String", "UPDATE_URL", '"https://api.github.com/repos/Jeka38/Jiddy.im/releases/latest"')
         resValue "string", "applicationId", applicationId

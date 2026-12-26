@@ -929,6 +929,9 @@
     <string name="markup_language">Язык программирования (необязательно)</string>
     <string name="pref_check_for_updates_now">Проверить обновление</string>
     <string name="checking_for_updates">Проверка обновлений…</string>
+    <string name="update_up_to_date">Установлена актуальная версия: %1$s</string>
+    <string name="update_check_failed">Не удалось проверить обновления</string>
+    <string name="update_check_store_managed">Обновления устанавливаются магазином приложений</string>
     <string name="pref_show_links_inside">Предпросмотр ссылок в чате</string>
     <string name="pref_show_links_inside_summary">Показывать картинки и видео из вставленных ссылок прямо в чате, а для веб-страницы — карточку с заголовком и описанием. Потребуется соединение с сервером из ссылки. Если выключено, ссылки остаются просто текстом.</string>
     <string name="pref_show_http_upload_description">Показывать описание HTTP Upload</string>
@@ -983,8 +986,8 @@
     <string name="pref_theme_dark">Темная</string>
     <string name="pref_theme_grey">Серый</string>
     <string name="pref_theme_light">Светлая</string>
-    <string name="pref_theme_monocles">Jiddy</string>
-    <string name="pref_theme_psi">Psi-im</string>
+    <string name="pref_theme_monocles">Monocles</string>
+    <string name="pref_theme_psi">Jiddy</string>
     <string name="pref_theme_options">Тема</string>
     <string name="pref_theme_options_summary">Выберите тему</string>
     <string name="pref_theme_orange">Оранжевый</string>

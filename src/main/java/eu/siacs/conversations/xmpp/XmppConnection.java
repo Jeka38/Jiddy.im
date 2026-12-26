@@ -830,7 +830,10 @@ public class XmppConnection implements Runnable {
                                     + ": received 'challenge on an unsecure connection");
                     throw new StateChangingException(Account.State.INCOMPATIBLE_CLIENT);
                 }
-            } else if (!LoginInfo.isSuccess(this.loginInfo)) {
+            } else if (!LoginInfo.isSuccess(this.loginInfo)
+                    && !(account.isOptionSet(Account.OPTION_REGISTER)
+                            && nextTag.isStart("iq", Namespace.JABBER_CLIENT))) {
+                // In-band registration (XEP-0077) receives its <iq/> responses before SASL.
                 throw new StateChangingException(Account.State.INCOMPATIBLE_SERVER);
             } else if (nextTag.isStart("enabled", Namespace.STREAM_MANAGEMENT)) {
                 final Element enabled = tagReader.readElement(nextTag);
@@ -2040,12 +2043,18 @@ public class XmppConnection implements Runnable {
                         register1.query(Namespace.REGISTER).addChild(username);
                         register1.query().addChild(password);
                         register1.setFrom(account.getJid().asBareJid());
+                        register1.setTo(account.getDomain());
                         sendUnmodifiedIqPacket(register1, registrationResponseListener, true);
                     } else if (query.hasChild("x", Namespace.DATA)) {
                         final Data data = Data.parse(query.findChild("x", Namespace.DATA));
-                        final Element blob = query.findChild("data", "urn:xmpp:bob");
+                        final Element blob = findBobData(query);
                         final String id = packet.getId();
-                        InputStream is;
+                        final boolean hasCaptchaField = data.getFieldByName("ocr") != null;
+                        final String url = data.getValue("url");
+                        final String fallbackUrl = data.getValue("captcha-fallback-url");
+                        final boolean asksCaptcha =
+                                blob != null || hasCaptchaField || url != null || fallbackUrl != null;
+                        InputStream is = null;
                         if (blob != null) {
                             try {
                                 final String base64Blob = blob.getContent();
@@ -2054,21 +2063,14 @@ public class XmppConnection implements Runnable {
                             } catch (Exception e) {
                                 is = null;
                             }
-                        } else {
+                        } else if (url != null || fallbackUrl != null) {
                             final boolean useTor =
                                     mXmppConnectionService.useTorToConnect() || account.isOnion();
                             final boolean useI2P =
                                     mXmppConnectionService.useI2PToConnect() || account.isI2P();
                             try {
-                                final String url = data.getValue("url");
-                                final String fallbackUrl = data.getValue("captcha-fallback-url");
-                                if (url != null) {
-                                    is = HttpConnectionManager.open(url, useTor, useI2P);
-                                } else if (fallbackUrl != null) {
-                                    is = HttpConnectionManager.open(fallbackUrl, useTor, useI2P);
-                                } else {
-                                    is = null;
-                                }
+                                is = HttpConnectionManager.open(
+                                        url != null ? url : fallbackUrl, useTor, useI2P);
                             } catch (final IOException e) {
                                 Log.d(
                                         Config.LOGTAG,
@@ -2077,18 +2079,33 @@ public class XmppConnection implements Runnable {
                                 is = null;
                             }
                         }
+                        Bitmap captcha = null;
                         if (is != null) {
-                            Bitmap captcha = BitmapFactory.decodeStream(is);
                             try {
-                                if (mXmppConnectionService.displayCaptchaRequest(
-                                        account, id, data, captcha)) {
-                                    return;
-                                }
+                                captcha = BitmapFactory.decodeStream(is);
                             } catch (Exception e) {
-                                throw new StateChangingError(Account.State.REGISTRATION_FAILED);
+                                Log.d(
+                                        Config.LOGTAG,
+                                        account.getJid().asBareJid() + ": unable to decode captcha",
+                                        e);
                             }
                         }
-                        throw new StateChangingError(Account.State.REGISTRATION_FAILED);
+                        if (asksCaptcha) {
+                            if (mXmppConnectionService.displayCaptchaRequest(
+                                    account, id, data, captcha)) {
+                                return;
+                            }
+                            throw new StateChangingError(Account.State.REGISTRATION_FAILED);
+                        }
+                        // Some servers use an x:data form without a captcha; submit it directly.
+                        data.put("username", account.getUsername());
+                        data.put("password", account.getPassword());
+                        data.submit();
+                        final IqPacket register1 = new IqPacket(IqPacket.TYPE.SET);
+                        register1.setFrom(account.getJid().asBareJid());
+                        register1.setTo(account.getDomain());
+                        register1.query(Namespace.REGISTER).addChild(data);
+                        sendUnmodifiedIqPacket(register1, registrationResponseListener, true);
                     } else if (query.hasChild("instructions")
                             || query.hasChild("x", Namespace.OOB)) {
                         final String instructions = query.findChildContent("instructions");
@@ -2107,6 +2124,20 @@ public class XmppConnection implements Runnable {
                     }
                 },
                 true);
+    }
+
+    private static Element findBobData(final Element root) {
+        if ("data".equals(root.getName())
+                && "urn:xmpp:bob".equals(root.getAttribute("xmlns"))) {
+            return root;
+        }
+        for (final Element child : root.getChildren()) {
+            final Element found = findBobData(child);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
     }
 
     public void sendDeleteRequest() {

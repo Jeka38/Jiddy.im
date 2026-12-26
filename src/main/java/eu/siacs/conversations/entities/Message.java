@@ -1280,6 +1280,13 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
     boolean similar(Message message) {
         // Stable IDs are authoritative, including for PM rows whose body is empty (file/reaction
         // carriers) or whose MUC copy arrived with a rewritten stanza id.
+        if (this.getAttachmentGroupId() != null && message.getAttachmentGroupId() != null) {
+            final String otherRemoteMsgId = message.getRemoteMsgId();
+            if (otherRemoteMsgId != null
+                    && (otherRemoteMsgId.equals(this.remoteMsgId) || otherRemoteMsgId.equals(this.uuid))) {
+                return true;
+            }
+        }
         if (isPrivateMessage() && message.isPrivateMessage()) {
             final String otherServerMsgId = message.getServerMsgId();
             if (otherServerMsgId != null && otherServerMsgId.equals(this.serverMsgId)) {
@@ -1813,6 +1820,113 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
     public List<Element> getPayloads() {
         return new ArrayList<>(this.payloads);
+    }
+
+    public static final String ATTACHMENT_GROUP_ELEMENT = "attachments";
+    public static final String ATTACHMENT_GROUP_NAMESPACE = "urn:jiddy:attachments:0";
+
+    public String getAttachmentGroupId() {
+        for (final Element element : payloads) {
+            if (ATTACHMENT_GROUP_ELEMENT.equals(element.getName())
+                    && ATTACHMENT_GROUP_NAMESPACE.equals(element.getNamespace())) {
+                return element.getAttribute("id");
+            }
+        }
+        return null;
+    }
+
+    public int getAttachmentGroupIndex() {
+        for (final Element element : payloads) {
+            if (ATTACHMENT_GROUP_ELEMENT.equals(element.getName())
+                    && ATTACHMENT_GROUP_NAMESPACE.equals(element.getNamespace())) {
+                return parseInt(element.getAttribute("index"));
+            }
+        }
+        return 0;
+    }
+
+    public int getAttachmentGroupCount() {
+        for (final Element element : payloads) {
+            if (ATTACHMENT_GROUP_ELEMENT.equals(element.getName())
+                    && ATTACHMENT_GROUP_NAMESPACE.equals(element.getNamespace())) {
+                final int count = parseInt(element.getAttribute("count"));
+                return count > 1 ? count : 1;
+            }
+        }
+        return 1;
+    }
+
+    public void setAttachmentGroup(final String id, final int index, final int count) {
+        payloads.removeIf(element -> ATTACHMENT_GROUP_ELEMENT.equals(element.getName())
+                && ATTACHMENT_GROUP_NAMESPACE.equals(element.getNamespace()));
+        if (id != null && count > 1) {
+            addPayload(new Element(ATTACHMENT_GROUP_ELEMENT, ATTACHMENT_GROUP_NAMESPACE)
+                    .setAttribute("id", id)
+                    .setAttribute("index", Integer.toString(index))
+                    .setAttribute("count", Integer.toString(count)));
+        }
+    }
+
+    /**
+     * Marks the carrier payload of a single encrypted stanza that bundles several attachments.
+     * Only this kind of marker is allowed outside the OMEMO envelope.
+     */
+    public void markAttachmentGroupAsBundle(final String bundleType) {
+        for (final Element element : payloads) {
+            if (ATTACHMENT_GROUP_ELEMENT.equals(element.getName())
+                    && ATTACHMENT_GROUP_NAMESPACE.equals(element.getNamespace())) {
+                element.setAttribute("bundle", bundleType);
+            }
+        }
+    }
+
+    /**
+     * Creates another local row for the same wire message when one received stanza carries several
+     * attachments. The row shares author, timestamp and status with {@code this}, but gets its own
+     * local UUID and only the attachment metadata of its own slot.
+     */
+    public Message createAttachmentSibling(final String siblingBody, final FileParams params,
+                                           final String groupId, final int index, final int count) {
+        final boolean privateMessage = isPrivateMessage();
+        final Message sibling = new Message(conversation,
+                siblingBody == null ? "" : siblingBody, encryption, status);
+        sibling.setCounterpart(counterpart);
+        sibling.setTrueCounterpart(trueCounterpart);
+        if (axolotlFingerprint != null) sibling.setFingerprint(axolotlFingerprint);
+        sibling.setTime(timeSent);
+        sibling.setTimeReceived(timeReceived);
+        sibling.setCarbon(carbon);
+        if (bodyLanguage != null) sibling.setBodyLanguage(bodyLanguage);
+        sibling.setOccupantId(occupantId);
+        sibling.user = user;
+        sibling.markRead();
+        if (params != null) {
+            sibling.setFileParams(params);
+            final String mediaType = params.getMediaType();
+            if (mediaType != null && !mediaType.isEmpty()) {
+                if (mediaType.startsWith("image/")) {
+                    sibling.setType(privateMessage ? TYPE_PRIVATE_FILE : TYPE_IMAGE);
+                } else if (mediaType.startsWith("audio/")
+                        || mediaType.startsWith("video/")
+                        || mediaType.startsWith("application/")) {
+                    sibling.setType(privateMessage ? TYPE_PRIVATE_FILE : TYPE_FILE);
+                }
+            }
+        } else if (privateMessage) {
+            sibling.setType(TYPE_PRIVATE);
+        }
+        sibling.setAttachmentGroup(groupId, index, count);
+        return sibling;
+    }
+
+    private transient boolean attachmentGroupCarrier = false;
+
+    public boolean isAttachmentGroupCarrier() {
+        return attachmentGroupCarrier;
+    }
+
+    public void setAttachmentGroupCarrier(final boolean value) {
+        attachmentGroupCarrier = value;
     }
 
     /**

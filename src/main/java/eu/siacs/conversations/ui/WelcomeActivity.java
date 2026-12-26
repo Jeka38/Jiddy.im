@@ -26,7 +26,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.HashSet;
 
-import de.monocles.mod.RegisterMonoclesActivity;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.databinding.WelcomeBinding;
@@ -136,7 +135,7 @@ public class WelcomeActivity extends XmppActivity implements XmppConnectionServi
         IntroHelper.showIntro(this, false);
         UpdateHelper.showPopup(this);
         binding.createAccount.setOnClickListener(v -> {
-            final Intent intent = new Intent(WelcomeActivity.this, RegisterMonoclesActivity.class);
+            final Intent intent = new Intent(WelcomeActivity.this, MagicCreateActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
             addInviteUri(intent);
             startActivity(intent);

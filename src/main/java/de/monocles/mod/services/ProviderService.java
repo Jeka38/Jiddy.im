@@ -10,7 +10,7 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import de.monocles.mod.Config;
@@ -29,7 +29,7 @@ public class ProviderService extends AsyncTask<String, Object, Boolean> {
     }
 
     public static List<String> getProviders() {
-        final HashSet<String> provider = new HashSet<>(Config.DOMAIN.DOMAINS);
+        final LinkedHashSet<String> provider = new LinkedHashSet<>(Config.DOMAIN.DOMAINS);
         if (!providers.isEmpty()) {
             provider.addAll(providers);
         }
@@ -78,6 +78,7 @@ public class ProviderService extends AsyncTask<String, Object, Boolean> {
     private void getProviderFromJSON(String json) {
         List<ProviderHelper> providersList = new Gson().fromJson(json, new TypeToken<List<ProviderHelper>>() {
         }.getType());
+        providers.clear();
 
         for (int i = 0; i < providersList.size(); i++) {
             final String provider = providersList.get(i).get_jid();

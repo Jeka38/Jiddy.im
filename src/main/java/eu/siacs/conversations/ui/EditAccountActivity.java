@@ -462,7 +462,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         final boolean magicCreate = mAccount != null && mAccount.isOptionSet(Account.OPTION_MAGIC_CREATE) && !mAccount.isOptionSet(Account.OPTION_LOGGED_IN_SUCCESSFULLY);
         final Jid jid = mAccount == null ? null : mAccount.getJid();
 
-        if (SignupUtils.isSupportTokenRegistry() && jid != null && magicCreate && !jid.getDomain().equals(Config.MAGIC_CREATE_DOMAIN)) {
+        if (SignupUtils.isSupportTokenRegistry() && jid != null && magicCreate) {
             final Jid preset;
             if (mAccount.isOptionSet(Account.OPTION_FIXED_USERNAME)) {
                 preset = jid.asBareJid();
@@ -476,7 +476,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         }
 
         final List<Account> accounts = xmppConnectionService == null ? null : xmppConnectionService.getAccounts();
-        if (accounts != null && accounts.size() == 0 && Config.MAGIC_CREATE_DOMAIN != null) {
+        if (accounts != null && accounts.size() == 0 && Config.WELCOME_ONBOARDING) {
             Intent intent = SignupUtils.getSignUpIntent(this, mForceRegister != null && mForceRegister);
             StartConversationActivity.addInviteUri(intent, getIntent());
             startActivity(intent);
@@ -1016,7 +1016,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 this.binding.yourStatusBox.setVisibility(View.GONE);
                 this.binding.verificationBox.setVisibility(View.GONE);
                 this.binding.avater.setVisibility(View.GONE);
-                configureActionBar(getSupportActionBar(), !(init && Config.MAGIC_CREATE_DOMAIN == null));
+                configureActionBar(getSupportActionBar(), !(init && !Config.WELCOME_ONBOARDING));
                 if (mForceRegister != null) {
                     if (mForceRegister) {
                         setTitle(R.string.action_add_new_account);
@@ -1111,7 +1111,6 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
 
         if (mAccount != null) {
             this.mInitMode |= this.mAccount.isOptionSet(Account.OPTION_REGISTER);
-            this.mUsernameMode |= mAccount.isOptionSet(Account.OPTION_MAGIC_CREATE) && mAccount.isOptionSet(Account.OPTION_REGISTER) && !useOwnProvider;
             if (mPendingFingerprintVerificationUri != null) {
                 processFingerprintVerification(mPendingFingerprintVerificationUri, false);
                 mPendingFingerprintVerificationUri = null;
@@ -1120,7 +1119,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         }
 
 
-        if (Config.MAGIC_CREATE_DOMAIN == null && this.xmppConnectionService.getAccounts().size() == 0) {
+        if (!Config.WELCOME_ONBOARDING && this.xmppConnectionService.getAccounts().size() == 0) {
             this.binding.cancelButton.setEnabled(false);
         }
         if (mUsernameMode) {
@@ -1976,24 +1975,17 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             final View view = getLayoutInflater().inflate(R.layout.captcha, null);
             final ImageView imageView = view.findViewById(R.id.captcha);
             final EditText input = view.findViewById(R.id.input);
-            imageView.setImageBitmap(captcha);
+            if (captcha != null) {
+                imageView.setAdjustViewBounds(true);
+                imageView.setImageBitmap(captcha);
+            } else {
+                imageView.setVisibility(View.GONE);
+            }
 
             builder.setTitle(getString(R.string.captcha_required));
             builder.setView(view);
 
-            builder.setPositiveButton(getString(R.string.ok),
-                    (dialog, which) -> {
-                        String rc = input.getText().toString();
-                        data.put("username", account.getUsername());
-                        data.put("password", account.getPassword());
-                        data.put("ocr", rc);
-                        data.submit();
-
-                        if (xmppConnectionServiceBound) {
-                            xmppConnectionService.sendCreateAccountWithCaptchaPacket(
-                                    account, id, data);
-                        }
-                    });
+            builder.setPositiveButton(getString(R.string.ok), null);
             builder.setNegativeButton(getString(R.string.cancel), (dialog, which) -> {
                 if (xmppConnectionService != null) {
                     xmppConnectionService.sendCreateAccountWithCaptchaPacket(account, null, null);
@@ -2006,6 +1998,23 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 }
             });
             mCaptchaDialog = builder.create();
+            mCaptchaDialog.setOnShowListener(d -> {
+                mCaptchaDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                    final String rc = input.getText().toString().trim();
+                    if (rc.isEmpty()) {
+                        ToastCompat.makeText(EditAccountActivity.this, R.string.invalid_answer, ToastCompat.LENGTH_SHORT).show();
+                        return;
+                    }
+                    data.put("username", account.getUsername());
+                    data.put("password", account.getPassword());
+                    data.put("ocr", rc);
+                    data.submit();
+                    if (xmppConnectionService != null) {
+                        xmppConnectionService.sendCreateAccountWithCaptchaPacket(account, id, data);
+                    }
+                    mCaptchaDialog.dismiss();
+                });
+            });
             mCaptchaDialog.show();
             input.requestFocus();
         });

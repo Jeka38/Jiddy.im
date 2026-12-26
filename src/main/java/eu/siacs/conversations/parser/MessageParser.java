@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +60,7 @@ import eu.siacs.conversations.entities.RtpSessionStatus;
 import eu.siacs.conversations.http.HttpConnectionManager;
 import eu.siacs.conversations.services.MessageArchiveService;
 import eu.siacs.conversations.services.XmppConnectionService;
+import eu.siacs.conversations.utils.AttachmentGroupCodec;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.MessageUtils;
 import eu.siacs.conversations.xml.Namespace;
@@ -173,6 +175,180 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
         } else if (audio || mediaType.startsWith("video/") || mediaType.startsWith("application/")) {
             message.setType(privateMessage ? Message.TYPE_PRIVATE_FILE : Message.TYPE_FILE);
         }
+    }
+
+    private static class AttachmentGroupPlan {
+        final String groupId;
+        final int count;
+        final int leaderSlot;
+        final boolean hasCaption;
+        final List<Message.FileParams> slotParams;
+        final List<String> slotGeos;
+
+        AttachmentGroupPlan(final String groupId, final int count, final int leaderSlot,
+                            final boolean hasCaption, final List<Message.FileParams> slotParams,
+                            final List<String> slotGeos) {
+            this.groupId = groupId;
+            this.count = count;
+            this.leaderSlot = leaderSlot;
+            this.hasCaption = hasCaption;
+            this.slotParams = slotParams;
+            this.slotGeos = slotGeos;
+        }
+    }
+
+    /**
+     * One stanza can carry several SIMS references (and geo locations in our attachment payload).
+     * Turn that into per-slot data so the UI can keep its existing one-row-per-attachment model
+     * while the wire still only contains a single message.
+     */
+    private static AttachmentGroupPlan buildAttachmentGroupPlan(final Set<Message.FileParams> attachments,
+                                                                final Element groupElement,
+                                                                final String rawBody) {
+        final List<Message.FileParams> files = new ArrayList<>(attachments);
+        final Map<Integer, String> locations = new HashMap<>();
+        int declared = 0;
+        if (groupElement != null) {
+            final String countAttr = groupElement.getAttribute("count");
+            if (countAttr != null) {
+                try {
+                    declared = Integer.parseInt(countAttr);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            for (final Element child : groupElement.getChildren()) {
+                if (!"location".equals(child.getName())) continue;
+                final String geo = child.getContent();
+                if (geo == null || geo.isEmpty()) continue;
+                final String indexAttr = child.getAttribute("index");
+                if (indexAttr == null) return null;
+                final int index;
+                try {
+                    index = Integer.parseInt(indexAttr);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+                if (index < 0 || locations.put(index, geo) != null) return null;
+            }
+        }
+        final int total = files.size() + locations.size();
+        if (total <= 1) {
+            return null;
+        }
+        final int count = declared > 0 ? declared : total;
+        if (count != total) {
+            return null;
+        }
+        for (final int index : locations.keySet()) {
+            if (index < 0 || index >= count) return null;
+        }
+        final List<Message.FileParams> slotParams =
+                new ArrayList<>(Collections.nCopies(count, (Message.FileParams) null));
+        final List<String> slotGeos =
+                new ArrayList<>(Collections.nCopies(count, (String) null));
+        int fileCursor = 0;
+        for (int i = 0; i < count; i++) {
+            if (locations.containsKey(i)) {
+                slotGeos.set(i, locations.get(i));
+            } else if (fileCursor < files.size()) {
+                slotParams.set(i, files.get(fileCursor++));
+            } else {
+                return null;
+            }
+        }
+        if (fileCursor != files.size()) {
+            return null;
+        }
+        boolean bodyMatchesAttachment = false;
+        int matchingSlot = -1;
+        if (rawBody != null && !rawBody.isEmpty()) {
+            for (int i = 0; i < count; i++) {
+                final String slotBody = slotGeos.get(i) != null
+                        ? slotGeos.get(i)
+                        : (slotParams.get(i) != null ? slotParams.get(i).url : null);
+                if (rawBody.equals(slotBody)) {
+                    bodyMatchesAttachment = true;
+                    matchingSlot = i;
+                    break;
+                }
+            }
+        }
+        final boolean hasCaption = rawBody != null && !rawBody.isEmpty()
+                && !bodyMatchesAttachment;
+        int leaderSlot = matchingSlot >= 0 ? matchingSlot : 0;
+        if (hasCaption) {
+            leaderSlot = 0;
+            for (int i = 0; i < count; i++) {
+                if (slotParams.get(i) != null) {
+                    leaderSlot = i;
+                    break;
+                }
+            }
+        }
+        String groupId = groupElement == null ? null : groupElement.getAttribute("id");
+        if (groupId == null || groupId.isEmpty()) {
+            groupId = UUID.randomUUID().toString();
+        }
+        return new AttachmentGroupPlan(groupId, count, leaderSlot, hasCaption, slotParams, slotGeos);
+    }
+
+    private static AttachmentGroupPlan buildAttachmentGroupPlan(final AttachmentGroupCodec.Bundle bundle) {
+        final String caption = bundle.caption == null ? "" : bundle.caption;
+        final boolean hasCaption = !caption.isEmpty();
+        int leaderSlot = 0;
+        if (hasCaption) {
+            for (int i = 0; i < bundle.count; i++) {
+                if (bundle.slotParams.get(i) != null) {
+                    leaderSlot = i;
+                    break;
+                }
+            }
+        }
+        final String groupId = bundle.id != null && !bundle.id.isEmpty()
+                ? bundle.id : UUID.randomUUID().toString();
+        return new AttachmentGroupPlan(groupId, bundle.count, leaderSlot, hasCaption,
+                new ArrayList<>(bundle.slotParams), new ArrayList<>(bundle.slotGeos));
+    }
+
+    private static void applyAttachmentSlot(final Message target, final AttachmentGroupPlan plan, final int slot) {
+        final Message.FileParams params = plan.slotParams.get(slot);
+        final String geo = plan.slotGeos.get(slot);
+        if (params != null) {
+            target.setFileParams(params);
+            applySimsType(target);
+        } else if (geo != null) {
+            final String body = target.getRawBody();
+            if (body == null || body.isEmpty() || target.isGeoUri()) {
+                target.setBody(geo);
+            }
+        }
+        target.setAttachmentGroup(plan.groupId, slot, plan.count);
+    }
+
+    private static List<Message> createAttachmentSiblings(final Message base,
+                                                          final AttachmentGroupPlan plan,
+                                                          final Conversation conversation,
+                                                          final Jid counterpart,
+                                                          final boolean conversationMultiMode,
+                                                          final boolean isTypeGroupChat) {
+        final List<Message> siblings = new ArrayList<>();
+        for (int i = 0; i < plan.count; i++) {
+            if (i == plan.leaderSlot) continue;
+            final Message.FileParams params = plan.slotParams.get(i);
+            final String geo = plan.slotGeos.get(i);
+            final String body = params != null ? "" : (geo != null ? geo : "");
+            final Message sibling = base.createAttachmentSibling(
+                    body, params, plan.groupId, i, plan.count);
+            if (conversationMultiMode) {
+                if (!isTypeGroupChat) {
+                    sibling.setType(sibling.isFileOrImage()
+                            ? Message.TYPE_PRIVATE_FILE : Message.TYPE_PRIVATE);
+                }
+                sibling.setMucUser(conversation.getMucOptions().findUserByFullJid(counterpart));
+            }
+            siblings.add(sibling);
+        }
+        return siblings;
     }
 
     private static boolean clientMightSendHtml(Account account, Jid from) {
@@ -1058,7 +1234,27 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
             message.setServerMsgId(serverMsgId);
             message.setCarbon(isCarbon);
             message.setTime(timestamp);
-            if (!attachments.isEmpty()) {
+            final Element attachmentGroupElement = packet.findChild(
+                    Message.ATTACHMENT_GROUP_ELEMENT, Message.ATTACHMENT_GROUP_NAMESPACE);
+            AttachmentGroupPlan attachmentPlan = null;
+            if (attachmentGroupElement != null
+                    && AttachmentGroupCodec.BUNDLE_OMEMO.equals(
+                            attachmentGroupElement.getAttribute("bundle"))
+                    && message.getEncryption() == Message.ENCRYPTION_AXOLOTL) {
+                final AttachmentGroupCodec.Bundle bundle =
+                        AttachmentGroupCodec.decode(message.getRawBody());
+                if (bundle != null && bundle.count > 1) {
+                    message.setBody(bundle.caption == null ? "" : bundle.caption);
+                    attachmentPlan = buildAttachmentGroupPlan(bundle);
+                }
+            }
+            if (attachmentPlan == null) {
+                attachmentPlan = buildAttachmentGroupPlan(
+                        attachments, attachmentGroupElement, message.getRawBody());
+            }
+            if (attachmentPlan != null) {
+                applyAttachmentSlot(message, attachmentPlan, attachmentPlan.leaderSlot);
+            } else if (!attachments.isEmpty()) {
                 message.setFileParams(attachments.iterator().next());
                 if (CryptoHelper.isPgpEncryptedUrl(message.getFileParams().url)) {
                     message.setEncryption(Message.ENCRYPTION_DECRYPTED);
@@ -1103,6 +1299,12 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 if (Namespace.QUICK_RESPONSE.equals(el.getNamespace())
                         && ("response".equals(el.getName()) || "action".equals(el.getName()))) {
                     message.addPayload(el);
+                }
+                if (Message.ATTACHMENT_GROUP_ELEMENT.equals(el.getName())
+                        && Message.ATTACHMENT_GROUP_NAMESPACE.equals(el.getNamespace())) {
+                    if (attachmentPlan == null || el != attachmentGroupElement) {
+                        message.addPayload(el);
+                    }
                 }
             }
             if (conversationMultiMode) {
@@ -1353,13 +1555,27 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 }
             }
 
+            final List<Message> attachmentSiblings = attachmentPlan == null
+                    ? Collections.emptyList()
+                    : createAttachmentSiblings(message, attachmentPlan, conversation, counterpart,
+                            conversationMultiMode, isTypeGroupChat);
             if (query != null && query.getPagingOrder() == MessageArchiveService.PagingOrder.REVERSE) {
-                conversation.prepend(query.getActualInThisQuery(), message);
+                int offset = query.getActualInThisQuery();
+                conversation.prepend(offset++, message);
+                for (final Message sibling : attachmentSiblings) {
+                    conversation.prepend(offset++, sibling);
+                }
             } else {
                 conversation.add(message);
+                for (final Message sibling : attachmentSiblings) {
+                    conversation.add(sibling);
+                }
             }
             if (query != null) {
                 query.incrementActualMessageCount();
+                for (int i = 0; i < attachmentSiblings.size(); i++) {
+                    query.incrementActualMessageCount();
+                }
             }
 
             if (query == null || query.isCatchup()) { //either no mam or catchup
@@ -1422,8 +1638,23 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 }
             }
             mXmppConnectionService.databaseBackend.createMessage(message);
+            for (final Message sibling : attachmentSiblings) {
+                mXmppConnectionService.databaseBackend.createMessage(sibling);
+            }
 
             final HttpConnectionManager manager = this.mXmppConnectionService.getHttpConnectionManager();
+
+            for (final Message sibling : attachmentSiblings) {
+                if ((mXmppConnectionService.easyDownloader()
+                        || sibling.getRelativeFilePath() == null && sibling.trusted())
+                        && sibling.treatAsDownloadable()
+                        && manager.getAutoAcceptFileSize() > 0) {
+                    if (sibling.getFileParams() == null
+                            || !MessageUtils.isJingleFtSource(sibling.getFileParams().url)) {
+                        manager.createNewAutoDownloadConnection(sibling);
+                    }
+                }
+            }
 
             if ((mXmppConnectionService.easyDownloader() || message.getRelativeFilePath() == null && message.trusted()) && message.treatAsDownloadable() && manager.getAutoAcceptFileSize() > 0) {
                 if (message.getOob() != null && "cid".equalsIgnoreCase(message.getOob().getScheme())) {

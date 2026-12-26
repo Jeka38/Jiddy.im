@@ -38,6 +38,7 @@ import eu.siacs.conversations.ui.ConversationsActivity;
 import eu.siacs.conversations.ui.MucCaptchaActivity;
 import eu.siacs.conversations.persistance.UnifiedPushDatabase;
 import eu.siacs.conversations.xmpp.OnGatewayResult;
+import eu.siacs.conversations.utils.AttachmentGroupCodec;
 import eu.siacs.conversations.utils.Consumer;
 import java.net.URI;
 import static eu.siacs.conversations.utils.Compatibility.s;
@@ -472,6 +473,9 @@ public class XmppConnectionService extends Service {
     private final Set<OnKeyStatusUpdated> mOnKeyStatusUpdated = Collections.newSetFromMap(new WeakHashMap<OnKeyStatusUpdated, Boolean>());
     private final Set<OnJingleRtpConnectionUpdate> onJingleRtpConnectionUpdate = Collections.newSetFromMap(new WeakHashMap<OnJingleRtpConnectionUpdate, Boolean>());
     private final Map<String, PendingMucCaptchaRequest> pendingMucCaptchaRequests = new ConcurrentHashMap<>();
+    private final Map<String, Map<Integer, Message>> mAttachmentGroups = new HashMap<>();
+    private final Set<String> mAttachmentGroupsSending = new HashSet<>();
+    private final Set<String> mAttachmentGroupsSent = new HashSet<>();
     private final Set<OnMucInvitationRequested> mOnMucInvitationRequested = Collections.newSetFromMap(new WeakHashMap<OnMucInvitationRequested, Boolean>());
     private final List<PendingMucInvitation> mPendingMucInvitations = new CopyOnWriteArrayList<>();
     /**
@@ -863,6 +867,10 @@ public class XmppConnectionService extends Service {
     }
 
     public void attachLocationToConversation(final Conversation conversation, final Uri uri, final String subject, final UiCallback<Message> callback) {
+        attachLocationToConversation(conversation, uri, subject, null, 0, 1, callback);
+    }
+
+    public void attachLocationToConversation(final Conversation conversation, final Uri uri, final String subject, final String groupId, final int groupIndex, final int groupCount, final UiCallback<Message> callback) {
         int encryption = conversation.getNextEncryption();
         if (encryption == Message.ENCRYPTION_PGP) {
             encryption = Message.ENCRYPTION_DECRYPTED;
@@ -871,11 +879,26 @@ public class XmppConnectionService extends Service {
         if (subject != null && !subject.isEmpty()) message.setSubject(subject);
         message.setThread(conversation.getThread());
         Message.configurePrivateMessage(message);
+        setAttachmentGroup(message, groupId, groupIndex, groupCount);
         if (encryption == Message.ENCRYPTION_DECRYPTED) {
             getPgpEngine().encrypt(message, callback);
         } else {
             sendMessage(message);
             callback.success(message);
+        }
+    }
+
+    private void setAttachmentGroup(final Message message, final String groupId, final int groupIndex, final int groupCount) {
+        if (groupId != null && groupCount > 1) {
+            message.setAttachmentGroup(groupId, groupIndex, groupCount);
+            synchronized (mAttachmentGroups) {
+                Map<Integer, Message> members = mAttachmentGroups.get(groupId);
+                if (members == null) {
+                    members = new HashMap<>();
+                    mAttachmentGroups.put(groupId, members);
+                }
+                members.put(groupIndex, message);
+            }
         }
     }
 
@@ -900,6 +923,14 @@ public class XmppConnectionService extends Service {
     }
 
     public void attachFileToConversation(final Conversation conversation, final Uri uri, final String type, final String subject, final UiCallback<Message> callback) {
+        attachFileToConversation(conversation, uri, type, subject, getCaptionBody(conversation), null, 0, 1, callback);
+    }
+
+    public void attachFileToConversation(final Conversation conversation, final Uri uri, final String type, final String subject, final String groupId, final int groupIndex, final int groupCount, final UiCallback<Message> callback) {
+        attachFileToConversation(conversation, uri, type, subject, getCaptionBody(conversation), groupId, groupIndex, groupCount, callback);
+    }
+
+    private void attachFileToConversation(final Conversation conversation, final Uri uri, final String type, final String subject, final String captionBody, final String groupId, final int groupIndex, final int groupCount, final UiCallback<Message> callback) {
         final Message message;
         if (conversation.getReplyTo() == null) {
             message = new Message(conversation, "", conversation.getNextEncryption());
@@ -918,14 +949,20 @@ public class XmppConnectionService extends Service {
             message.setCounterpart(conversation.getNextCounterpart());
             message.setType(Message.TYPE_FILE);
         }
+        setAttachmentGroup(message, groupId, groupIndex, groupCount);
         Log.d(Config.LOGTAG, "attachFile: type=" + message.getType());
         Log.d(Config.LOGTAG, "counterpart=" + message.getCounterpart());
-        final AttachFileToConversationRunnable runnable = new AttachFileToConversationRunnable(this, uri, type, message, conversation, callback, getMaxHttpUploadSize(conversation));
+        final AttachFileToConversationRunnable runnable = new AttachFileToConversationRunnable(this, uri, type, message, conversation, callback, getMaxHttpUploadSize(conversation), captionBody);
         if (runnable.isVideoMessage()) {
             VIDEO_COMPRESSION_EXECUTOR.execute(runnable);
         } else {
             FILE_ATTACHMENT_EXECUTOR.execute(runnable);
         }
+    }
+
+    private static String getCaptionBody(final Conversation conversation) {
+        final Message caption = conversation == null ? null : conversation.getCaption();
+        return caption == null ? null : caption.getRawBody();
     }
 
     public long getMaxHttpUploadSize(Conversation conversation) {
@@ -934,6 +971,11 @@ public class XmppConnectionService extends Service {
     }
 
     public void attachImageToConversation(final Conversation conversation, final Uri uri, final String type, final String subject, final UiCallback<Message> callback) {
+        attachImageToConversation(conversation, uri, type, subject, null, 0, 1, callback);
+    }
+
+    public void attachImageToConversation(final Conversation conversation, final Uri uri, final String type, final String subject, final String groupId, final int groupIndex, final int groupCount, final UiCallback<Message> callback) {
+        final String captionBody = getCaptionBody(conversation);
         final String mimeType = MimeUtils.guessMimeTypeFromUriAndMime(this, uri, type);
         final boolean compressPictures = getCompressImageResolutionPreference() != 0;
         if (!compressPictures
@@ -941,7 +983,7 @@ public class XmppConnectionService extends Service {
                 || (mimeType != null && mimeType.endsWith("/gif"))
                 || getFileBackend().unusualBounds(uri) || "data".equals(uri.getScheme())) {
             Log.d(Config.LOGTAG, conversation.getAccount().getJid().asBareJid() + ": not compressing picture. sending as file");
-            attachFileToConversation(conversation, uri, mimeType, subject, callback);
+            attachFileToConversation(conversation, uri, mimeType, subject, captionBody, groupId, groupIndex, groupCount, callback);
             return;
         } else {
             // there will be a delay so the caller can be informed to show an info to the user
@@ -967,19 +1009,20 @@ public class XmppConnectionService extends Service {
             message.setCounterpart(conversation.getNextCounterpart());
             message.setType(Message.TYPE_IMAGE);
         }
+        setAttachmentGroup(message, groupId, groupIndex, groupCount);
         Log.d(Config.LOGTAG, "attachImage: type=" + message.getType());
         FILE_ATTACHMENT_EXECUTOR.execute(() -> {
             try {
                 getFileBackend().copyImageToPrivateStorage(message, uri);
             } catch (FileBackend.ImageCompressionException e) {
                 Log.d(Config.LOGTAG, "unable to compress image. fall back to file transfer", e);
-                attachFileToConversation(conversation, uri, mimeType, subject, callback);
+                attachFileToConversation(conversation, uri, mimeType, subject, captionBody, groupId, groupIndex, groupCount, callback);
                 return;
             } catch (final FileBackend.FileCopyException e) {
                 callback.error(e.getResId(), message);
                 return;
             }
-            applyFileCaption(conversation, message);
+            applyFileCaption(conversation, message, captionBody);
             if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
                 final PgpEngine pgpEngine = getPgpEngine();
                 if (pgpEngine != null) {
@@ -994,12 +1037,7 @@ public class XmppConnectionService extends Service {
         });
     }
 
-    private void applyFileCaption(final Conversation conversation, final Message message) {
-        final Message caption = conversation == null ? null : conversation.getCaption();
-        if (caption == null) {
-            return;
-        }
-        final String body = caption.getRawBody();
+    private void applyFileCaption(final Conversation conversation, final Message message, final String body) {
         if (body != null && !body.trim().isEmpty()) {
             message.setBody(body);
             final Message.FileParams params = message.getFileParams();
@@ -1008,7 +1046,12 @@ public class XmppConnectionService extends Service {
                 message.setFileParams(params);
             }
         }
-        conversation.setCaption(null);
+        if (conversation != null) {
+            final Message caption = conversation.getCaption();
+            if (caption != null && body != null && body.equals(caption.getRawBody())) {
+                conversation.setCaption(null);
+            }
+        }
     }
 
     public Conversation find(Bookmark bookmark) {
@@ -2396,6 +2439,26 @@ public class XmppConnectionService extends Service {
             mNotificationService.updateErrorNotification();
         }
         final Conversation conversation = (Conversation) message.getConversation();
+        final String attachmentGroupId = message.getAttachmentGroupId();
+        if (!message.needsUploading() && !message.isAttachmentGroupCarrier()
+                && attachmentGroupId != null && message.getAttachmentGroupCount() > 1) {
+            final boolean stored = conversation.findMessageWithUuid(message.getUuid()) != null;
+            if (!stored) {
+                message.setStatus(account.isOnlineAndConnected()
+                        ? Message.STATUS_UNSEND : Message.STATUS_WAITING);
+                conversation.add(message);
+                databaseBackend.createMessage(message);
+            } else {
+                message.setStatus(account.isOnlineAndConnected()
+                        ? Message.STATUS_UNSEND : Message.STATUS_WAITING);
+                databaseBackend.updateMessage(message, false);
+            }
+            updateConversationUi();
+            if (account.isOnlineAndConnected()) {
+                handleUploadedAttachmentGroupMember(message, delay);
+            }
+            return;
+        }
         account.deactivateGracePeriod();
         if (QuickConversationsService.isQuicksy() && conversation.getMode() == Conversation.MODE_SINGLE) {
             final Contact contact = conversation.getContact();
@@ -2707,6 +2770,203 @@ public class XmppConnectionService extends Service {
                 if (message.getConversation() instanceof Conversation) presenceToMuc((Conversation) message.getConversation());
             }
         }
+    }
+
+    private void handleUploadedAttachmentGroupMember(final Message message, final boolean delay) {
+        final String groupId = message.getAttachmentGroupId();
+        final int count = message.getAttachmentGroupCount();
+        final Conversation conversation = (Conversation) message.getConversation();
+        if (groupId == null || count <= 1) {
+            return;
+        }
+        synchronized (mAttachmentGroups) {
+            if (mAttachmentGroupsSent.contains(groupId)
+                    || mAttachmentGroupsSending.contains(groupId)) {
+                return;
+            }
+            mAttachmentGroupsSending.add(groupId);
+        }
+        boolean sent = false;
+        try {
+            synchronized (mAttachmentGroups) {
+                Map<Integer, Message> members = mAttachmentGroups.get(groupId);
+                if (members == null) {
+                    members = new HashMap<>();
+                    mAttachmentGroups.put(groupId, members);
+                }
+                members.put(message.getAttachmentGroupIndex(), message);
+            }
+            final List<Message> ordered = collectAttachmentGroupMembers(groupId, count, conversation);
+            if (ordered == null) {
+                return;
+            }
+            sent = sendCombinedAttachmentGroup(ordered, delay);
+        } finally {
+            synchronized (mAttachmentGroups) {
+                mAttachmentGroupsSending.remove(groupId);
+                if (sent) {
+                    mAttachmentGroupsSent.add(groupId);
+                    mAttachmentGroups.remove(groupId);
+                }
+            }
+        }
+    }
+
+    private List<Message> collectAttachmentGroupMembers(final String groupId, final int count, final Conversation conversation) {
+        final Map<Integer, Message> merged = new HashMap<>();
+        final List<Message> stored = conversation.findAttachmentGroupMembers(groupId);
+        for (final Message member : stored) {
+            merged.put(member.getAttachmentGroupIndex(), member);
+        }
+        synchronized (mAttachmentGroups) {
+            final Map<Integer, Message> pending = mAttachmentGroups.get(groupId);
+            if (pending != null) {
+                merged.putAll(pending);
+            }
+        }
+        if (merged.size() < count) {
+            return null;
+        }
+        final List<Message> ordered = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            final Message member = merged.get(i);
+            if (member == null) {
+                return null;
+            }
+            final boolean geo = member.isGeoUri();
+            final boolean uploaded = member.getFileParams() != null && member.getFileParams().url != null;
+            if (!geo && !uploaded) {
+                return null;
+            }
+            ordered.add(member);
+        }
+        return ordered;
+    }
+
+    private static Message attachmentGroupLeader(final List<Message> ordered) {
+        for (final Message member : ordered) {
+            if (member.isGeoUri() || member.getFileParams() == null
+                    || member.getFileParams().url == null) {
+                continue;
+            }
+            final String body = member.getRawBody();
+            if (body == null || body.trim().isEmpty()) {
+                continue;
+            }
+            final String description = member.getFileParams().getDescription();
+            if (description != null && description.trim().equals(body.trim())) {
+                return member;
+            }
+        }
+        for (final Message member : ordered) {
+            final String body = member.getRawBody();
+            if (!member.isGeoUri() && body != null && !body.trim().isEmpty()
+                    && member.getFileParams() != null && member.getFileParams().url != null) {
+                return member;
+            }
+        }
+        for (int i = ordered.size() - 1; i >= 0; i--) {
+            final Message member = ordered.get(i);
+            if (!member.isGeoUri() && member.getFileParams() != null
+                    && member.getFileParams().url != null) {
+                return member;
+            }
+        }
+        for (int i = ordered.size() - 1; i >= 0; i--) {
+            final Message member = ordered.get(i);
+            if (!member.isGeoUri()) {
+                return member;
+            }
+        }
+        return ordered.get(ordered.size() - 1);
+    }
+
+    private boolean sendCombinedAttachmentGroup(final List<Message> ordered, final boolean delay) {
+        if (ordered.isEmpty()) {
+            return false;
+        }
+        final Conversation conversation = (Conversation) ordered.get(0).getConversation();
+        final Account account = conversation.getAccount();
+        if (account == null || !account.isOnlineAndConnected()) {
+            return false;
+        }
+        final Message carrier = attachmentGroupLeader(ordered);
+        if (carrier == null) {
+            return false;
+        }
+        boolean hasContent = false;
+        for (final Message member : ordered) {
+            if (member.isGeoUri()
+                    || (member.getFileParams() != null && member.getFileParams().url != null)) {
+                hasContent = true;
+                break;
+            }
+        }
+        if (!hasContent) {
+            return false;
+        }
+        if (carrier.getEncryption() == Message.ENCRYPTION_AXOLOTL) {
+            final AxolotlService axolotlService = account.getAxolotlService();
+            final String groupId = carrier.getAttachmentGroupId();
+            if (axolotlService == null || groupId == null) {
+                return false;
+            }
+            final String caption = carrier.isGeoUri() ? null : carrier.getRawBody();
+            final String bundle = AttachmentGroupCodec.encode(groupId, ordered, caption);
+            if (bundle == null) {
+                return false;
+            }
+            carrier.markAttachmentGroupAsBundle(AttachmentGroupCodec.BUNDLE_OMEMO);
+            carrier.setAttachmentGroupCarrier(true);
+            for (final Message member : ordered) {
+                member.setErrorMessage(null);
+                member.setStatus(member == carrier
+                        ? Message.STATUS_UNSEND : Message.STATUS_SEND);
+                databaseBackend.updateMessage(member, false);
+            }
+            updateConversationUi();
+            axolotlService.preparePayloadMessage(carrier, bundle, delay);
+            return true;
+        }
+        if (carrier.getEncryption() != Message.ENCRYPTION_NONE) {
+            // Legacy encryption payloads (PGP/OTR) carry only one body/URL. Keep them separate
+            // for now instead of dropping any attachment.
+            for (final Message member : ordered) {
+                member.setAttachmentGroupCarrier(true);
+                sendMessage(member, true, true, delay);
+            }
+            return true;
+        }
+        final boolean mucMessage = conversation.getMode() == Conversation.MODE_MULTI && !carrier.isPrivateMessage();
+        if (mucMessage) {
+            final Jid self = conversation.getMucOptions().getSelf().getFullJid();
+            if (self != null) {
+                for (final Message member : ordered) {
+                    member.setCounterpart(self);
+                }
+            }
+        }
+        final MessagePacket packet = mMessageGenerator.generateChatAttachmentGroup(carrier, ordered);
+        final int carrierStatus = account.getXmppConnection() != null
+                && (account.getXmppConnection().getFeatures().sm() || mucMessage)
+                ? Message.STATUS_UNSEND
+                : Message.STATUS_SEND;
+        for (final Message member : ordered) {
+            member.setErrorMessage(null);
+            member.setStatus(member == carrier ? carrierStatus : Message.STATUS_SEND);
+            databaseBackend.updateMessage(member, false);
+        }
+        if (delay) {
+            mMessageGenerator.addDelay(packet, carrier.getTimeSent());
+        }
+        if (conversation.setOutgoingChatState(Config.DEFAULT_CHAT_STATE)) {
+            if (this.sendChatStates()) {
+                packet.addChild(ChatState.toElement(conversation.getOutgoingChatState()));
+            }
+        }
+        sendMessagePacket(account, packet);
+        updateConversationUi();
+        return true;
     }
 
     private boolean isJoinInProgress(final Conversation conversation) {
@@ -7016,7 +7276,15 @@ public class XmppConnectionService extends Service {
     public void resetSendingToWaiting(Account account) {
         for (Conversation conversation : getConversations()) {
             if (conversation.getAccount() == account) {
-                conversation.findUnsentTextMessages(message -> markMessage(message, Message.STATUS_WAITING));
+                conversation.findUnsentTextMessages(message -> {
+                    final String groupId = message.getAttachmentGroupId();
+                    if (groupId != null) {
+                        synchronized (mAttachmentGroups) {
+                            mAttachmentGroupsSent.remove(groupId);
+                        }
+                    }
+                    markMessage(message, Message.STATUS_WAITING);
+                });
             }
         }
     }
@@ -7333,9 +7601,20 @@ public class XmppConnectionService extends Service {
 
     public boolean displayCaptchaRequest(Account account, String id, Data data, Bitmap captcha) {
         if (mOnCaptchaRequested.size() > 0) {
-            DisplayMetrics metrics = getApplicationContext().getResources().getDisplayMetrics();
-            Bitmap scaled = Bitmap.createScaledBitmap(captcha, (int) (captcha.getWidth() * metrics.scaledDensity),
-                    (int) (captcha.getHeight() * metrics.scaledDensity), false);
+            Bitmap scaled = null;
+            if (captcha != null) {
+                DisplayMetrics metrics = getApplicationContext().getResources().getDisplayMetrics();
+                final int maxWidth = Math.max(1, (int) (metrics.widthPixels * 0.8f));
+                final int targetWidth = Math.min(maxWidth,
+                        Math.max(1, (int) (captcha.getWidth() * metrics.scaledDensity)));
+                final int targetHeight = Math.max(1,
+                        Math.round(captcha.getHeight() * (targetWidth / (float) captcha.getWidth())));
+                try {
+                    scaled = Bitmap.createScaledBitmap(captcha, targetWidth, targetHeight, false);
+                } catch (Exception e) {
+                    scaled = captcha;
+                }
+            }
             for (OnCaptchaRequested listener : threadSafeList(this.mOnCaptchaRequested)) {
                 listener.onCaptchaRequested(account, id, data, scaled);
             }
@@ -7634,7 +7913,6 @@ public class XmppConnectionService extends Service {
         if (Config.MAGIC_CREATE_DOMAIN != null) {
             hosts.add(Config.MAGIC_CREATE_DOMAIN);
         }
-        hosts.add("monocles.eu");
         return hosts;
     }
 
@@ -8358,19 +8636,32 @@ public class XmppConnectionService extends Service {
      * @param trigger what asked for the check ({@code "alarm"}, {@code "startup"}, {@code "enabled"})
      */
     public void checkForUpdates(final String trigger) {
+        checkForUpdates(trigger, null);
+    }
+
+    /**
+     * Same check, optionally reporting the outcome to a manual caller (for example the
+     * "Check for update" settings item) so it can say that the installed version is current.
+     */
+    public void checkForUpdates(final String trigger, @Nullable final OnUpdateCheckResult callback) {
         if (!getBooleanPreference(SettingsActivity.CHECK_FOR_UPDATES, R.bool.check_for_updates)) {
             return;
         }
-        final boolean force = "enabled".equals(trigger);
+        final boolean manual = "manual".equals(trigger);
+        final boolean force = "enabled".equals(trigger) || manual;
         if (!force && !UpdateService.isCheckDue(this)) {
             Log.d(Config.LOGTAG, "skipping the update check (" + trigger + "), the last one was recent");
             return;
         }
         if (updateCheckInProgress.compareAndSet(false, true)) {
             mWebPreviewExecutor.execute(() -> {
+                UpdateService.Result result;
                 try {
                     Log.d(Config.LOGTAG, "checking for updates (" + trigger + ")");
-                    UpdateService.checkForUpdates(this);
+                    result = UpdateService.checkForUpdates(this);
+                } catch (final RuntimeException e) {
+                    Log.d(Config.LOGTAG, "update check failed: " + e.getMessage());
+                    result = null;
                 } finally {
                     // Record the attempt, not just a success: a failing host must not turn every
                     // service restart into a request.
@@ -8378,6 +8669,11 @@ public class XmppConnectionService extends Service {
                     updateCheckInProgress.set(false);
                     // Re-arm from the new stamp, so the next check lands a day after this one.
                     scheduleUpdateCheck();
+                }
+                if (manual && callback != null) {
+                    callback.onUpdateCheckResult(result == null
+                            ? new UpdateService.Result(UpdateService.Status.FAILED, null)
+                            : result);
                 }
             });
         }
@@ -8665,6 +8961,10 @@ public class XmppConnectionService extends Service {
 
     public interface OnShowErrorToast {
         void onShowErrorToast(int resId);
+    }
+
+    public interface OnUpdateCheckResult {
+        void onUpdateCheckResult(UpdateService.Result result);
     }
 
     public class XmppConnectionBinder extends Binder {

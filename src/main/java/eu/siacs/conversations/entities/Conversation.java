@@ -514,6 +514,22 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
         return null;
     }
 
+    public List<Message> findAttachmentGroupMembers(final String groupId) {
+        final List<Message> result = new ArrayList<>();
+        if (groupId == null) {
+            return result;
+        }
+        synchronized (this.messages) {
+            for (final Message message : this.messages) {
+                if (groupId.equals(message.getAttachmentGroupId())) {
+                    result.add(message);
+                }
+            }
+        }
+        result.sort((a, b) -> Integer.compare(a.getAttachmentGroupIndex(), b.getAttachmentGroupIndex()));
+        return result;
+    }
+
     public Message findMessageWithUuid(final String uuid) {
         synchronized (this.messages) {
             for (final Message message : this.messages) {

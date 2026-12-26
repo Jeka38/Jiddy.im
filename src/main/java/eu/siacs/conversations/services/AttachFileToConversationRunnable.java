@@ -54,6 +54,10 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
     public static String[] isCompressingVideo = new String[]{null,"0"};
 
     public AttachFileToConversationRunnable(XmppConnectionService xmppConnectionService, Uri uri, String type, Message message, Conversation conversation, UiCallback<Message> callback, long maxUploadSize) {
+        this(xmppConnectionService, uri, type, message, conversation, callback, maxUploadSize, getCaptionBody(conversation));
+    }
+
+    public AttachFileToConversationRunnable(XmppConnectionService xmppConnectionService, Uri uri, String type, Message message, Conversation conversation, UiCallback<Message> callback, long maxUploadSize, String captionBody) {
         this.uri = uri;
         this.type = type;
         this.mXmppConnectionService = xmppConnectionService;
@@ -63,12 +67,16 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
         this.maxUploadSize = maxUploadSize;
         mimeType = MimeUtils.guessMimeTypeFromUriAndMime(mXmppConnectionService, uri, type);
         this.originalFileSize = FileBackend.getFileSize(mXmppConnectionService, uri);
-        final Message caption = conversation == null ? null : conversation.getCaption();
-        this.captionBody = caption == null ? null : caption.getRawBody();
+        this.captionBody = captionBody;
         this.isVideoMessage = !getFileBackend().useFileAsIs(uri)
                 && (mimeType != null && mimeType.startsWith("video/"))
                 && originalFileSize > Config.VIDEO_FAST_UPLOAD_SIZE
                 && !"uncompressed".equals(getVideoCompression());
+    }
+
+    private static String getCaptionBody(final Conversation conversation) {
+        final Message caption = conversation == null ? null : conversation.getCaption();
+        return caption == null ? null : caption.getRawBody();
     }
 
     boolean isVideoMessage() {

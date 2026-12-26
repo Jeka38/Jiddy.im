@@ -484,9 +484,9 @@ public class ConversationFragment extends XmppFragment
                                     final int oldPosition = binding.messagesView.getFirstVisiblePosition();
                                     Message message = null;
                                     int childPos;
-                                    for (childPos = 0; childPos + oldPosition < messageList.size(); ++childPos) {
-                                        message = messageList.get(oldPosition + childPos);
-                                        if (message.getType() != Message.TYPE_STATUS) {
+                                    for (childPos = 0; childPos + oldPosition < messageListAdapter.getCount(); ++childPos) {
+                                        message = messageListAdapter.getItem(oldPosition + childPos);
+                                        if (message == null || message.getType() != Message.TYPE_STATUS) {
                                             break;
                                         }
                                     }
@@ -1150,16 +1150,25 @@ public class ConversationFragment extends XmppFragment
 
     private int getIndexOf(String uuid, List<Message> messages) {
         if (uuid == null) {
+            if (messageListAdapter != null) {
+                return Math.max(0, messageListAdapter.getCount() - 1);
+            }
             return messages.size() - 1;
+        }
+        if (messageListAdapter != null) {
+            final int displayPosition = messageListAdapter.getDisplayPositionForUuid(uuid);
+            if (displayPosition >= 0) {
+                return displayPosition;
+            }
         }
         for (int i = 0; i < messages.size(); ++i) {
             if (uuid.equals(messages.get(i).getUuid())) {
-                return i;
+                return messageListAdapter == null ? i : Math.max(0, messageListAdapter.getDisplayPosition(messages.get(i)));
             } else {
                 Message next = messages.get(i);
                 while (next != null && next.wasMergedIntoPrevious(activity.xmppConnectionService)) {
                     if (uuid.equals(next.getUuid())) {
-                        return i;
+                        return messageListAdapter == null ? i : Math.max(0, messageListAdapter.getDisplayPosition(messages.get(i)));
                     }
                     next = next.next();
                 }
@@ -1167,6 +1176,14 @@ public class ConversationFragment extends XmppFragment
             }
         }
         return -1;
+    }
+
+    private int getMessageDisplayCount() {
+        return messageListAdapter != null ? messageListAdapter.getCount() : messageList.size();
+    }
+
+    private int getMessageDisplayBottom() {
+        return Math.max(0, getMessageDisplayCount() - 1);
     }
 
     private ScrollState getScrollPosition() {
@@ -1197,11 +1214,15 @@ public class ConversationFragment extends XmppFragment
     }
 
     private void attachLocationToConversation(Conversation conversation, Uri uri) {
+        attachLocationToConversation(conversation, uri, null, 0, 1);
+    }
+
+    private void attachLocationToConversation(Conversation conversation, Uri uri, String groupId, int groupIndex, int groupCount) {
         if (conversation == null) {
             return;
         }
         final String subject = binding.textinputSubject.getText().toString();
-        activity.xmppConnectionService.attachLocationToConversation(conversation, uri, subject, new UiCallback<Message>() {
+        activity.xmppConnectionService.attachLocationToConversation(conversation, uri, subject, groupId, groupIndex, groupCount, new UiCallback<Message>() {
 
             @Override
             public void success(Message message) {
@@ -1337,13 +1358,17 @@ public class ConversationFragment extends XmppFragment
     }
 
     private void attachFileToConversation(Conversation conversation, Uri uri, String type) {
+        attachFileToConversation(conversation, uri, type, null, 0, 1);
+    }
+
+    private void attachFileToConversation(Conversation conversation, Uri uri, String type, String groupId, int groupIndex, int groupCount) {
         if (conversation == null) {
             return;
         }
         final String subject = binding.textinputSubject.getText().toString();
         final Toast prepareFileToast = ToastCompat.makeText(getActivity(), getText(R.string.preparing_file), ToastCompat.LENGTH_SHORT);
         activity.delegateUriPermissionsToService(uri);
-        activity.xmppConnectionService.attachFileToConversation(conversation, uri, type, subject, new UiInformableCallback<Message>() {
+        activity.xmppConnectionService.attachFileToConversation(conversation, uri, type, subject, groupId, groupIndex, groupCount, new UiInformableCallback<Message>() {
             @Override
             public void inform(final String text) {
                 hidePrepareFileToast(prepareFileToast);
@@ -1390,6 +1415,10 @@ public class ConversationFragment extends XmppFragment
     }
 
     private void attachImageToConversation(Conversation conversation, Uri uri, String type) {
+        attachImageToConversation(conversation, uri, type, null, 0, 1);
+    }
+
+    private void attachImageToConversation(Conversation conversation, Uri uri, String type, String groupId, int groupIndex, int groupCount) {
         if (conversation == null) {
             return;
         }
@@ -1397,7 +1426,7 @@ public class ConversationFragment extends XmppFragment
         final Toast prepareFileToast = ToastCompat.makeText(getActivity(), getText(R.string.preparing_image), ToastCompat.LENGTH_SHORT);
 
         activity.delegateUriPermissionsToService(uri);
-        activity.xmppConnectionService.attachImageToConversation(conversation, uri, type, subject,
+        activity.xmppConnectionService.attachImageToConversation(conversation, uri, type, subject, groupId, groupIndex, groupCount,
                 new UiCallback<Message>() {
                     @Override
                     public void userInputRequired(PendingIntent pi, Message object) {
@@ -1742,28 +1771,39 @@ public class ConversationFragment extends XmppFragment
                 ? null
                 : conversation.getCaption().getRawBody();
         final int attachmentCount = attachments.size();
+        int lastCaptionableIndex = -1;
+        for (int i = 0; i < attachmentCount; i++) {
+            if (attachments.get(i).getType() != Attachment.Type.LOCATION) {
+                lastCaptionableIndex = i;
+            }
+        }
+        final int captionIndex = lastCaptionableIndex;
+        final String groupId = attachmentCount > 1 ? UUID.randomUUID().toString() : null;
         final int[] index = {0};
         final PresenceSelector.OnPresenceSelected callback = () -> {
             for (Iterator<Attachment> i = attachments.iterator(); i.hasNext(); i.remove()) {
                 final Attachment attachment = i.next();
                 if (conversation != null) {
-                    if (captionBody != null && index[0] == attachmentCount - 1) {
+                    if (captionBody != null && index[0] == captionIndex) {
                         final Message caption = new Message(conversation, captionBody, conversation.getNextEncryption());
                         conversation.setCaption(caption);
                     } else {
                         conversation.setCaption(null);
                     }
                 }
-                index[0]++;
+                final int currentIndex = index[0]++;
                 if (attachment.getType() == Attachment.Type.LOCATION) {
-                    attachLocationToConversation(conversation, attachment.getUri());
+                    attachLocationToConversation(conversation, attachment.getUri(), groupId, currentIndex, attachmentCount);
                 } else if (attachment.getType() == Attachment.Type.IMAGE) {
                     Log.d(Config.LOGTAG, "ConversationsActivity.commitAttachments() - attaching image to conversations. CHOOSE_IMAGE");
-                    attachImageToConversation(conversation, attachment.getUri(), attachment.getMime());
+                    attachImageToConversation(conversation, attachment.getUri(), attachment.getMime(), groupId, currentIndex, attachmentCount);
                 } else {
                     Log.d(Config.LOGTAG, "ConversationsActivity.commitAttachments() - attaching file to conversations. CHOOSE_FILE/RECORD_VOICE/RECORD_VIDEO");
-                    attachFileToConversation(conversation, attachment.getUri(), attachment.getMime());
+                    attachFileToConversation(conversation, attachment.getUri(), attachment.getMime(), groupId, currentIndex, attachmentCount);
                 }
+            }
+            if (conversation != null) {
+                conversation.setCaption(null);
             }
             mediaPreviewAdapter.notifyDataSetChanged();
             toggleInputMethod();
@@ -1789,17 +1829,9 @@ public class ConversationFragment extends XmppFragment
     }
 
     public void toggleInputMethod() {
-
-        // Maybe add
-        // if(conversation.getNextEncryption() == Message.ENCRYPTION_NONE && mediaPreviewAdapter.getItemCount() == 1) {
-        if (mediaPreviewAdapter.getItemCount() == 1) {
-            binding.textinput.setVisibility(VISIBLE);
-            binding.mediaPreview.setVisibility(View.VISIBLE);
-        } else {
-            final boolean hasAttachments = mediaPreviewAdapter.hasAttachments();
-            binding.textinput.setVisibility(hasAttachments ? View.GONE : View.VISIBLE);
-            binding.mediaPreview.setVisibility(hasAttachments ? View.VISIBLE : View.GONE);
-        }
+        final boolean hasAttachments = mediaPreviewAdapter != null && mediaPreviewAdapter.hasAttachments();
+        binding.textinput.setVisibility(VISIBLE);
+        binding.mediaPreview.setVisibility(hasAttachments ? View.VISIBLE : View.GONE);
         updateSendButton();
     }
 
@@ -2434,7 +2466,12 @@ public class ConversationFragment extends XmppFragment
         synchronized (this.messageList) {
             super.onCreateContextMenu(menu, v, menuInfo);
             AdapterView.AdapterContextMenuInfo acmi = (AdapterContextMenuInfo) menuInfo;
-            this.selectedMessage = this.messageList.get(acmi.position);
+            final Message selected = messageListAdapter != null
+                    ? messageListAdapter.getItem(acmi.position) : null;
+            this.selectedMessage = selected != null
+                    ? selected
+                    : (acmi.position >= 0 && acmi.position < messageList.size()
+                            ? messageList.get(acmi.position) : null);
             populateContextMenu(menu);
         }
     }
@@ -4357,7 +4394,7 @@ public class ConversationFragment extends XmppFragment
         // Older messages only contain a snapshot. Never guess between identical originals.
         final String quote = quotedText.trim();
         final String plain = quote.replaceAll("(?m)^> ?", "").trim();
-        int found = -1;
+        Message found = null;
         synchronized (messageList) {
             for (int i = 0; i < messageList.size(); i++) {
                 Message item = messageList.get(i);
@@ -4368,15 +4405,17 @@ public class ConversationFragment extends XmppFragment
                 if (raw == null || raw.trim().isEmpty()) continue;
                 if (plain.equals(raw.trim()) || (quote.startsWith(">") && plain.endsWith(MessageUtils.prepareQuote(item).trim()) &&
                         (quote.equals(MessageUtils.quote(item, true).trim()) || quote.equals(MessageUtils.quote(item, false).trim())))) {
-                    if (found != -1) {
-                        found = -1;
+                    if (found != null) {
+                        found = null;
                         break;
                     }
-                    found = i;
+                    found = item;
                 }
             }
         }
-        if (found >= 0) highlightMessageAtPosition(found);
+        final int foundPosition = found == null || messageListAdapter == null
+                ? -1 : messageListAdapter.getDisplayPosition(found);
+        if (foundPosition >= 0) highlightMessageAtPosition(foundPosition);
         else Toast.makeText(activity, R.string.quote_original_not_found, Toast.LENGTH_SHORT).show();
     }
 
@@ -4388,8 +4427,12 @@ public class ConversationFragment extends XmppFragment
             for (int i = 0; i < messageList.size(); i++) {
                 final Message item = messageList.get(i);
                 if (item != null && item.getType() != Message.TYPE_STATUS && item.matchesReplyId(messageUuid)) {
-                    highlightMessageAtPosition(i);
-                    return;
+                    final int displayPosition = messageListAdapter != null
+                            ? messageListAdapter.getDisplayPosition(item) : i;
+                    if (displayPosition >= 0) {
+                        highlightMessageAtPosition(displayPosition);
+                        return;
+                    }
                 }
             }
         }
@@ -4435,7 +4478,11 @@ public class ConversationFragment extends XmppFragment
         if (binding == null || binding.messagesView == null) {
             return;
         }
-        final Message original = messageList.get(position);
+        final Message original = messageListAdapter != null
+                ? messageListAdapter.getItem(position) : messageList.get(position);
+        if (original == null) {
+            return;
+        }
         final ListView list = binding.messagesView;
         list.setSelectionFromTop(position, list.getHeight() / 4);
         list.postDelayed(() -> animateMessageHighlight(original, 0), 130);
@@ -4448,7 +4495,9 @@ public class ConversationFragment extends XmppFragment
             return;
         }
         final ListView listView = binding.messagesView;
-        final int position = messageList.indexOf(original);
+        final int position = messageListAdapter != null
+                ? messageListAdapter.getDisplayPosition(original)
+                : messageList.indexOf(original);
         if (position < 0) return;
         final int childIndex = position - listView.getFirstVisiblePosition();
         if (childIndex >= 0 && childIndex < listView.getChildCount()) {
@@ -4478,7 +4527,11 @@ public class ConversationFragment extends XmppFragment
                 messageHighlight = animator;
                 animator.addUpdateListener(animation -> {
                     int index = listView.getPositionForView(target);
-                    if (index < 0 || index >= messageList.size() || messageList.get(index) != original || !target.isAttachedToWindow()) {
+                    if (index < 0 || index >= getMessageDisplayCount()
+                            || (messageListAdapter != null
+                                    ? messageListAdapter.getItem(index) != original
+                                    : (index >= messageList.size() || messageList.get(index) != original))
+                            || !target.isAttachedToWindow()) {
                         animation.cancel();
                     } else {
                         highlight.setColor((int) animation.getAnimatedValue());
@@ -4678,8 +4731,7 @@ public class ConversationFragment extends XmppFragment
                         message.setCounterpart(conversation.getNextCounterpart());
                         activity.xmppConnectionService.resendFailedMessages(message);
                         new Handler().post(() -> {
-                            int size = messageList.size();
-                            this.binding.messagesView.setSelection(size - 1);
+                            this.binding.messagesView.setSelection(getMessageDisplayBottom());
                         });
                     });
                     return;
@@ -4698,8 +4750,7 @@ public class ConversationFragment extends XmppFragment
         }
         activity.xmppConnectionService.resendFailedMessages(message);
         new Handler().post(() -> {
-            int size = messageList.size();
-            this.binding.messagesView.setSelection(size - 1);
+            this.binding.messagesView.setSelection(getMessageDisplayBottom());
         });
     }
 
@@ -5054,7 +5105,7 @@ public class ConversationFragment extends XmppFragment
                 if (!changedConversation) {
                     resetUnreadMessagesCount();
                 }
-                final int bottom = Math.max(0, this.messageList.size() - 1);
+                final int bottom = getMessageDisplayBottom();
                 final int pos;
                 final boolean jumpToBottom;
                 if (first == null) {
@@ -5682,8 +5733,7 @@ public class ConversationFragment extends XmppFragment
         final boolean prefScrollToBottom = p.getBoolean("scroll_to_bottom", activity.getResources().getBoolean(R.bool.scroll_to_bottom));
         if (prefScrollToBottom || scrolledToBottom()) {
             new Handler().post(() -> {
-                int size = messageList.size();
-                this.binding.messagesView.setSelection(size - 1);
+                this.binding.messagesView.setSelection(getMessageDisplayBottom());
             });
         }
     }

@@ -499,7 +499,7 @@ public class ManageAccountActivity extends XmppActivity implements XmppConnectio
                 (dialog, which) -> {
                     xmppConnectionService.deleteAccount(account);
                     selectedAccount = null;
-                    if (xmppConnectionService.getAccounts().size() == 0 && Config.MAGIC_CREATE_DOMAIN != null) {
+                    if (xmppConnectionService.getAccounts().size() == 0 && Config.WELCOME_ONBOARDING) {
                         WelcomeActivity.launch(this);
                     }
                 });
@@ -509,7 +509,7 @@ public class ManageAccountActivity extends XmppActivity implements XmppConnectio
                     if (account.isOnlineAndConnected()) {
                         xmppConnectionService.deleteAccountFromServer(account);
                         selectedAccount = null;
-                        if (xmppConnectionService.getAccounts().size() == 0 && Config.MAGIC_CREATE_DOMAIN != null) {
+                        if (xmppConnectionService.getAccounts().size() == 0 && Config.WELCOME_ONBOARDING) {
                             WelcomeActivity.launch(this);
                         }
                     } else {

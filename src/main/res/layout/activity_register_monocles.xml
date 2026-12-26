@@ -42,7 +42,8 @@
                             android:layout_height="wrap_content"
                             android:layout_gravity="center_horizontal"
                             android:padding="8dp"
-                            android:src="@drawable/ic_monocles_graphic" />
+                            android:src="@drawable/logo_800"
+                            android:contentDescription="@string/app_name" />
 
                     <TextView
                         android:id="@+id/monocles_account_introduction"

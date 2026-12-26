@@ -1191,9 +1191,15 @@ public class AxolotlService implements OnAdvancedStreamFeaturesLoaded {
 
     @Nullable
     public XmppAxolotlMessage encrypt(Message message) {
+        return encrypt(message, null);
+    }
+
+    public XmppAxolotlMessage encrypt(Message message, String overrideContent) {
         final XmppAxolotlMessage axolotlMessage = new XmppAxolotlMessage(account.getJid().asBareJid(), getOwnDeviceId());
         final String content;
-        if (message.hasFileOnRemoteHost()) {
+        if (overrideContent != null) {
+            content = overrideContent;
+        } else if (message.hasFileOnRemoteHost()) {
             content = message.getFileParams().url;
         } else {
             content = message.getBody();
@@ -1215,10 +1221,14 @@ public class AxolotlService implements OnAdvancedStreamFeaturesLoaded {
     }
 
     public void preparePayloadMessage(final Message message, final boolean delay) {
+        preparePayloadMessage(message, null, delay);
+    }
+
+    public void preparePayloadMessage(final Message message, final String overrideContent, final boolean delay) {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                XmppAxolotlMessage axolotlMessage = encrypt(message);
+                XmppAxolotlMessage axolotlMessage = encrypt(message, overrideContent);
                 if (axolotlMessage == null) {
                     mXmppConnectionService.markMessage(message, Message.STATUS_SEND_FAILED);
                     //mXmppConnectionService.updateConversationUi();

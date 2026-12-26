@@ -2,7 +2,9 @@ package eu.siacs.conversations.generator;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -37,6 +39,23 @@ public class MessageGenerator extends AbstractGenerator {
     }
 
     private MessagePacket preparePacket(Message message, boolean legacyEncryption) {
+        return preparePacket(message, legacyEncryption, null);
+    }
+
+    private static boolean isSimsReference(final Element element) {
+        return element != null
+                && "reference".equals(element.getName())
+                && "urn:xmpp:reference:0".equals(element.getNamespace())
+                && element.findChild("media-sharing", "urn:xmpp:sims:1") != null;
+    }
+
+    private static boolean isAttachmentGroupElement(final Element element) {
+        return element != null
+                && Message.ATTACHMENT_GROUP_ELEMENT.equals(element.getName())
+                && Message.ATTACHMENT_GROUP_NAMESPACE.equals(element.getNamespace());
+    }
+
+    private MessagePacket preparePacket(Message message, boolean legacyEncryption, final Collection<Message> attachmentGroup) {
         Conversation conversation = (Conversation) message.getConversation();
         Account account = conversation.getAccount();
         MessagePacket packet = new MessagePacket();
@@ -91,6 +110,9 @@ public class MessageGenerator extends AbstractGenerator {
             if (message.getSubject() != null && message.getSubject().length() > 0) packet.addChild("subject").setContent(message.getSubject());
             // Legacy encryption can't handle advanced payloads
             for (Element el : message.getPayloads()) {
+                if (attachmentGroup != null && (isSimsReference(el) || isAttachmentGroupElement(el))) {
+                    continue;
+                }
                 if ("markup".equals(el.getName()) && Namespace.MARKUP.equals(el.getNamespace())) {
                     if (message.getRawBody() == null || message.isMessageDeleted()) continue;
                     el.setAttribute("xml:lang", message.getBodyLanguage());
@@ -99,7 +121,10 @@ public class MessageGenerator extends AbstractGenerator {
             }
         } else {
             for (Element el : message.getPayloads()) {
-                if ("thread".equals(el.getName())) packet.addChild(el);
+                if ("thread".equals(el.getName())
+                        || (isAttachmentGroupElement(el) && el.getAttribute("bundle") != null)) {
+                    packet.addChild(el);
+                }
             }
         }
         return packet;
@@ -220,6 +245,77 @@ public class MessageGenerator extends AbstractGenerator {
         MessagePacket packet = preparePacket(message, false);
         // A XEP-0424 retraction carrier is bodyless (the <retract/> payload is the whole message).
         if (!message.isMessageDeleted()) setBodyWithLanguage(packet, message);
+        return packet;
+    }
+
+    public MessagePacket generateChatAttachmentGroup(final Message carrier, final List<Message> members) {
+        final MessagePacket packet = preparePacket(carrier, false, members);
+        final String groupId = carrier.getAttachmentGroupId() != null
+                ? carrier.getAttachmentGroupId()
+                : carrier.getUuid();
+        String caption = carrier.isGeoUri() ? null : carrier.getRawBody();
+        if (caption != null && caption.trim().isEmpty()) {
+            caption = null;
+        }
+        if (caption != null) {
+            packet.setBody(caption);
+            if (carrier.getBodyLanguage() != null) {
+                final Element body = packet.findChild("body");
+                if (body != null) body.setAttribute("xml:lang", carrier.getBodyLanguage());
+            }
+        } else {
+            String fallback = null;
+            if (carrier.isGeoUri()) {
+                fallback = carrier.getRawBody();
+            } else if (carrier.getFileParams() != null) {
+                fallback = carrier.getFileParams().url;
+            }
+            if (fallback == null || fallback.isEmpty()) {
+                for (final Message member : members) {
+                    if (!member.isGeoUri() && member.getFileParams() != null
+                            && member.getFileParams().url != null) {
+                        fallback = member.getFileParams().url;
+                        break;
+                    }
+                }
+            }
+            if ((fallback == null || fallback.isEmpty()) && !members.isEmpty()) {
+                final Message first = members.get(0);
+                if (first.isGeoUri()) {
+                    fallback = first.getRawBody();
+                }
+            }
+            if (fallback != null && !fallback.isEmpty()) {
+                packet.setBody(fallback);
+            }
+        }
+        final Element group = packet.addChild(
+                Message.ATTACHMENT_GROUP_ELEMENT, Message.ATTACHMENT_GROUP_NAMESPACE);
+        group.setAttribute("id", groupId);
+        group.setAttribute("count", Integer.toString(members.size()));
+        String firstUrl = null;
+        for (int i = 0; i < members.size(); i++) {
+            final Message member = members.get(i);
+            if (member.isGeoUri()) {
+                final String geo = member.getRawBody();
+                if (geo != null && !geo.isEmpty()) {
+                    group.addChild("location")
+                            .setAttribute("index", Integer.toString(i))
+                            .setContent(geo);
+                }
+                continue;
+            }
+            final Message.FileParams params = member.getFileParams();
+            if (params != null && params.url != null) {
+                packet.addChild(params.toSims());
+                if (firstUrl == null) {
+                    firstUrl = params.url;
+                }
+            }
+        }
+        if (firstUrl != null) {
+            packet.addChild("x", Namespace.OOB).addChild("url").setContent(firstUrl);
+        }
         return packet;
     }
 

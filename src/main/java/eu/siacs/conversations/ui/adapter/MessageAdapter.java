@@ -62,8 +62,10 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.AbsListView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.GridLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -204,6 +206,9 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     private boolean mShowJoinLeave = false;
     private final boolean mForceNames;
     private final Map<String, String> mucNameCache = new HashMap<>();
+    private final Map<String, List<Message>> attachmentGroups = new HashMap<>();
+    private final Map<String, Message> attachmentGroupLeaders = new HashMap<>();
+    private final List<Message> displayMessages = new ArrayList<>();
     private final Set<String> mucNameFetches = new HashSet<>();
     private final Set<String> mucJidCache = new HashSet<>();
     private final Set<String> mucJidFetches = new HashSet<>();
@@ -226,6 +231,148 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     public MessageAdapter(final XmppActivity activity, final List<Message> messages) {
         this(activity, messages, false);
+    }
+
+    @Override
+    public void notifyDataSetChanged() {
+        rebuildAttachmentGroups();
+        super.notifyDataSetChanged();
+    }
+
+    private void rebuildAttachmentGroups() {
+        attachmentGroups.clear();
+        attachmentGroupLeaders.clear();
+        final int count = super.getCount();
+        for (int i = 0; i < count; i++) {
+            final Message message = super.getItem(i);
+            if (message == null) {
+                continue;
+            }
+            final String groupId = message.getAttachmentGroupId();
+            if (groupId != null && message.getAttachmentGroupCount() > 1) {
+                List<Message> members = attachmentGroups.get(groupId);
+                if (members == null) {
+                    members = new ArrayList<>();
+                    attachmentGroups.put(groupId, members);
+                }
+                members.add(message);
+            }
+        }
+        for (final Map.Entry<String, List<Message>> entry : attachmentGroups.entrySet()) {
+            final List<Message> members = entry.getValue();
+            Collections.sort(members, (a, b) -> {
+                final int byIndex = Integer.compare(a.getAttachmentGroupIndex(), b.getAttachmentGroupIndex());
+                return byIndex != 0 ? byIndex : a.getUuid().compareTo(b.getUuid());
+            });
+            if (members.size() > 1) {
+                attachmentGroupLeaders.put(entry.getKey(), attachmentGroupLeader(members));
+            }
+        }
+        displayMessages.clear();
+        for (int i = 0; i < count; i++) {
+            final Message message = super.getItem(i);
+            if (message == null) {
+                continue;
+            }
+            final String groupId = message.getAttachmentGroupId();
+            if (groupId != null && message.getAttachmentGroupCount() > 1) {
+                final List<Message> members = attachmentGroups.get(groupId);
+                if (members != null && members.size() > 1
+                        && message != attachmentGroupLeaders.get(groupId)) {
+                    continue;
+                }
+            }
+            displayMessages.add(message);
+        }
+    }
+
+    @Override
+    public int getCount() {
+        return displayMessages.size();
+    }
+
+    @Override
+    public Message getItem(final int position) {
+        if (position < 0 || position >= displayMessages.size()) {
+            return null;
+        }
+        return displayMessages.get(position);
+    }
+
+    public int getDisplayPosition(final Message message) {
+        if (message == null) {
+            return -1;
+        }
+        int position = displayMessages.indexOf(message);
+        if (position >= 0) {
+            return position;
+        }
+        final String groupId = message.getAttachmentGroupId();
+        if (groupId != null) {
+            for (int i = 0; i < displayMessages.size(); i++) {
+                if (groupId.equals(displayMessages.get(i).getAttachmentGroupId())) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    public int getDisplayPositionForUuid(final String uuid) {
+        if (uuid == null) {
+            return -1;
+        }
+        for (int i = 0; i < displayMessages.size(); i++) {
+            if (uuid.equals(displayMessages.get(i).getUuid())) {
+                return i;
+            }
+        }
+        final int total = super.getCount();
+        for (int i = 0; i < total; i++) {
+            final Message message = super.getItem(i);
+            if (message != null && uuid.equals(message.getUuid())) {
+                final int position = getDisplayPosition(message);
+                if (position >= 0) {
+                    return position;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private List<Message> attachmentGroupFor(final Message message) {
+        final String groupId = message == null ? null : message.getAttachmentGroupId();
+        if (groupId == null) {
+            return null;
+        }
+        final List<Message> members = attachmentGroups.get(groupId);
+        return members != null && members.size() > 1 ? members : null;
+    }
+
+    private Message attachmentGroupLeader(final List<Message> members) {
+        // The caption is attached to one attachment as its body (and as the SIMS description).
+        // Prefer that row so a different row with a reply/quote body cannot hide the caption.
+        for (final Message member : members) {
+            if (member.isGeoUri()) continue;
+            final String body = member.getRawBody();
+            if (body == null || body.trim().isEmpty()) continue;
+            final Message.FileParams params = member.getFileParams();
+            final String description = params == null ? null : params.getDescription();
+            if (description != null && description.trim().equals(body.trim())) {
+                return member;
+            }
+        }
+        Message lastNonLocation = null;
+        for (final Message member : members) {
+            final String body = member.getRawBody();
+            if (!member.isGeoUri() && body != null && !body.trim().isEmpty()) {
+                return member;
+            }
+            if (!member.isGeoUri()) {
+                lastNonLocation = member;
+            }
+        }
+        return lastNonLocation != null ? lastNonLocation : members.get(members.size() - 1);
     }
 
     private static void resetClickListener(View... views) {
@@ -2366,6 +2513,177 @@ public class MessageAdapter extends ArrayAdapter<Message> {
      * it keeps the layout params of whatever message used this recycled row before, so a video after
      * an image (or the other way round) would otherwise change size as it is scrolled past.
      */
+    private static boolean isAudioAttachment(final Message message) {
+        if (message == null || message.isGeoUri()) {
+            return false;
+        }
+        String mime = message.getMimeType();
+        if ((mime == null || mime.isEmpty()) && message.getFileParams() != null) {
+            mime = message.getFileParams().getMediaType();
+        }
+        if (mime != null) {
+            final String lower = mime.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("audio/")
+                    || lower.equals("application/ogg")
+                    || lower.equals("application/x-ogg")) {
+                return true;
+            }
+        }
+        String name = null;
+        if (message.getFileParams() != null) {
+            name = message.getFileParams().getName();
+        }
+        if (name == null) {
+            name = message.getRelativeFilePath();
+        }
+        if (name != null) {
+            final String lower = name.toLowerCase(Locale.ROOT);
+            final int dot = lower.lastIndexOf('.');
+            if (dot >= 0) {
+                final String ext = lower.substring(dot + 1);
+                switch (ext) {
+                    case "mp3":
+                    case "flac":
+                    case "ogg":
+                    case "opus":
+                    case "m4a":
+                    case "aac":
+                    case "wav":
+                    case "wma":
+                    case "amr":
+                    case "mid":
+                    case "midi":
+                    case "mka":
+                        return true;
+                    default:
+                        break;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void displayAttachmentGroup(final ViewHolder viewHolder, final Message message,
+                                        final List<Message> members, final boolean darkBackground,
+                                        final int type) {
+        displayTextMessage(viewHolder, message, darkBackground, type);
+        if (message.isGeoUri()) {
+            viewHolder.messageBody.setVisibility(GONE);
+            if (viewHolder.codeBody != null) viewHolder.codeBody.setVisibility(GONE);
+        }
+        if (viewHolder.imageLinks != null) viewHolder.imageLinks.setVisibility(GONE);
+        viewHolder.audioPlayer.setVisibility(GONE);
+        viewHolder.richlinkview.setVisibility(GONE);
+        viewHolder.transfer.setVisibility(GONE);
+        viewHolder.download_button.setVisibility(GONE);
+        if (viewHolder.play_button != null) viewHolder.play_button.setVisibility(GONE);
+        if (viewHolder.mediaduration != null) viewHolder.mediaduration.setVisibility(GONE);
+
+        final LinearLayout audioContainer = viewHolder.attachmentAudioGroup;
+        if (audioContainer != null) {
+            audioContainer.removeAllViews();
+            audioContainer.setVisibility(GONE);
+        }
+        final List<Message> audioMembers = new ArrayList<>();
+        final List<Message> tileMembers = new ArrayList<>();
+        for (final Message member : members) {
+            if (isAudioAttachment(member)) {
+                final DownloadableFile file =
+                        activity.xmppConnectionService.getFileBackend().getFile(member);
+                if (file != null && file.exists()) {
+                    audioMembers.add(member);
+                    continue;
+                }
+            }
+            tileMembers.add(member);
+        }
+        if (audioContainer != null && !audioMembers.isEmpty()) {
+            audioContainer.setVisibility(VISIBLE);
+            for (final Message member : audioMembers) {
+                final RelativeLayout player = (RelativeLayout) activity.getLayoutInflater().inflate(
+                        R.layout.message_attachment_audio, audioContainer, false);
+                player.setVisibility(VISIBLE);
+                AudioPlayer.ViewHolder.get(player).setTheme(darkBackground);
+                this.audioPlayer.init(player, member);
+                final View.OnLongClickListener longClick = v -> mConversationFragment != null
+                        && mConversationFragment.showMessageContextMenu(v, member);
+                player.setOnLongClickListener(longClick);
+                final View playPause = player.findViewById(R.id.play_pause);
+                if (playPause != null) playPause.setOnLongClickListener(longClick);
+                final View progress = player.findViewById(R.id.progress);
+                if (progress != null) progress.setOnLongClickListener(longClick);
+                audioContainer.addView(player);
+            }
+        }
+
+        final GridLayout container = viewHolder.attachmentGroup;
+        if (container == null) {
+            return;
+        }
+        container.removeAllViews();
+        if (tileMembers.isEmpty()) {
+            container.setVisibility(GONE);
+            return;
+        }
+        container.setVisibility(VISIBLE);
+        final int tileWidth = Math.round(112 * metrics.density);
+        final int tileMargin = Math.round(2 * metrics.density);
+        for (final Message member : tileMembers) {
+            final View tile = activity.getLayoutInflater().inflate(
+                    R.layout.message_attachment_tile, container, false);
+            final ImageView preview = tile.findViewById(R.id.attachment_preview);
+            final ProgressBar progress = tile.findViewById(R.id.attachment_progress);
+            final TextView name = tile.findViewById(R.id.attachment_name);
+            final DownloadableFile file = activity.xmppConnectionService.getFileBackend().getFile(member);
+            final String mime = member.getMimeType();
+            final boolean media = mime != null
+                    && (mime.startsWith("image/") || mime.startsWith("video/"));
+            if (member.isGeoUri()) {
+                preview.setScaleType(ImageView.ScaleType.CENTER);
+                preview.setImageResource(R.drawable.ic_map_marker_grey600_48dp);
+            } else if (file != null && file.exists() && media) {
+                preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                activity.loadBitmap(member, preview);
+            } else {
+                preview.setScaleType(ImageView.ScaleType.CENTER);
+                preview.setImageResource(R.drawable.ic_attachment_black_24dp);
+            }
+            String label = member.isGeoUri()
+                    ? activity.getString(R.string.location)
+                    : UIHelper.getFileDescriptionString(activity, member);
+            final Transferable transferable = member.getTransferable();
+            if (transferable != null && member.fileIsTransferring()) {
+                progress.setVisibility(VISIBLE);
+                progress.setProgress(transferable.getProgress());
+                label = label + " " + transferable.getProgress() + "%";
+            } else if (member.getStatus() == Message.STATUS_SEND_FAILED) {
+                label = activity.getString(R.string.send_failed) + ": " + label;
+            }
+            name.setText(label);
+            final GridLayout.LayoutParams params = new GridLayout.LayoutParams();
+            params.width = tileWidth;
+            params.height = WRAP_CONTENT;
+            params.setMargins(tileMargin, tileMargin, tileMargin, tileMargin);
+            tile.setLayoutParams(params);
+            tile.setOnClickListener(v -> {
+                if (member.isGeoUri()) {
+                    showLocation(member);
+                } else {
+                    final DownloadableFile current =
+                            activity.xmppConnectionService.getFileBackend().getFile(member);
+                    if (current != null && current.exists()) {
+                        openDownloadable(member);
+                    } else {
+                        ConversationFragment.downloadFile(activity, member);
+                    }
+                }
+            });
+            tile.setOnLongClickListener(v -> mConversationFragment != null
+                    && mConversationFragment.showMessageContextMenu(v, member));
+            container.addView(tile);
+        }
+    }
+
     private void applyPreviewLayout(final ViewHolder viewHolder, final int w, final int h) {
         imagePreviewLayout(w, h, viewHolder.image);
         final ViewGroup.LayoutParams imageParams = viewHolder.image.getLayoutParams();
@@ -2524,6 +2842,38 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     @Override
     public View getView(int position, View view, ViewGroup parent) {
         final Message message = getItem(position);
+        final List<Message> attachmentGroup = attachmentGroupFor(message);
+        final boolean groupedAttachments = attachmentGroup != null;
+        final Message storedLeader = groupedAttachments
+                ? attachmentGroupLeaders.get(message.getAttachmentGroupId()) : null;
+        final boolean groupLeader = groupedAttachments
+                && (storedLeader == null || message == storedLeader);
+        if (groupedAttachments && !groupLeader) {
+            if (view == null || !(view.getTag() instanceof ViewHolder)) {
+                view = new View(activity);
+                view.setLayoutParams(new AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0));
+            } else {
+                final ViewGroup.LayoutParams params = view.getLayoutParams();
+                if (params != null) {
+                    params.height = 0;
+                    view.setLayoutParams(params);
+                }
+            }
+            view.setVisibility(GONE);
+            return view;
+        }
+        if (view != null && !(view.getTag() instanceof ViewHolder)) {
+            view = null;
+        }
+        if (view != null) {
+            view.setVisibility(VISIBLE);
+            final ViewGroup.LayoutParams params = view.getLayoutParams();
+            if (params != null && params.height == 0) {
+                params.height = WRAP_CONTENT;
+                view.setLayoutParams(params);
+            }
+        }
         final boolean omemoEncryption = message.getEncryption() == Message.ENCRYPTION_AXOLOTL;
         final boolean isInValidSession = message.isValidInSession() && (!omemoEncryption || message.isTrusted());
         final Conversational conversation = message.getConversation();
@@ -2573,6 +2923,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                     viewHolder.mediaduration = view.findViewById(R.id.media_duration);
                     viewHolder.play_button = view.findViewById(R.id.play_button);
                     viewHolder.image = view.findViewById(R.id.message_image);
+                    viewHolder.attachmentAudioGroup = view.findViewById(R.id.attachment_audio_group);
+                    viewHolder.attachmentGroup = view.findViewById(R.id.attachment_group);
                     viewHolder.richlinkview = view.findViewById(R.id.richLinkView);
                     if (activity.xmppConnectionService.getBooleanPreference("set_text_collapsable", R.bool.set_text_collapsable)) {
                         viewHolder.messageBody = view.findViewById(R.id.message_body_collapsable);
@@ -2611,6 +2963,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                     viewHolder.mediaduration = view.findViewById(R.id.media_duration);
                     viewHolder.play_button = view.findViewById(R.id.play_button);
                     viewHolder.image = view.findViewById(R.id.message_image);
+                    viewHolder.attachmentAudioGroup = view.findViewById(R.id.attachment_audio_group);
+                    viewHolder.attachmentGroup = view.findViewById(R.id.attachment_group);
                     viewHolder.richlinkview = view.findViewById(R.id.richLinkView);
                     if (activity.xmppConnectionService.getBooleanPreference("set_text_collapsable", R.bool.set_text_collapsable)) {
                         viewHolder.messageBody = view.findViewById(R.id.message_body_collapsable);
@@ -2686,6 +3040,14 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             viewHolder.imageLinks = view.findViewById(R.id.image_link_previews);
         }
         clearImageLinks(viewHolder.imageLinks);
+        if (viewHolder.attachmentAudioGroup != null) {
+            viewHolder.attachmentAudioGroup.setVisibility(GONE);
+            viewHolder.attachmentAudioGroup.removeAllViews();
+        }
+        if (viewHolder.attachmentGroup != null) {
+            viewHolder.attachmentGroup.setVisibility(GONE);
+            viewHolder.attachmentGroup.removeAllViews();
+        }
         if (viewHolder.avatarLongPressRunnable != null) {
             handler.removeCallbacks(viewHolder.avatarLongPressRunnable);
         }
@@ -2969,7 +3331,9 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         final boolean unInitiatedButKnownSize = MessageUtils.unInitiatedButKnownSize(message);
 
         final boolean muted = message.getStatus() == Message.STATUS_RECEIVED && conversation.getMode() == Conversation.MODE_MULTI && !((Conversation) conversation).hasPermanentCounterpart() && activity.xmppConnectionService.isMucUserMuted(new MucOptions.User(null, conversation.getJid(), message.getOccupantId(), null, null));
-        if (muted) {
+        if (groupLeader) {
+            displayAttachmentGroup(viewHolder, message, attachmentGroup, darkBackground, type);
+        } else if (muted) {
             // Muted MUC participant
             displayInfoMessage(viewHolder, "Muted", darkBackground, message);
         } else if (unInitiatedButKnownSize || message.isFileDeleted() || (transferable != null && transferable.getStatus() != Transferable.STATUS_UPLOADING)) {
@@ -3320,6 +3684,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         protected Button whiteboard_open;
         protected ImageButton answer_button;
         protected ImageView image;
+        protected LinearLayout attachmentAudioGroup;
+        protected GridLayout attachmentGroup;
         protected ImageView play_button;
         protected TextView mediaduration;
         protected RichLinkView richlinkview;

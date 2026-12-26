@@ -67,6 +67,25 @@ public class UpdateService {
         }
     }
 
+    public enum Status {
+        UPDATE_AVAILABLE,
+        UP_TO_DATE,
+        FAILED,
+        STORE_MANAGED
+    }
+
+    /** Outcome of one update check, so a manual check can report up-to-date or failure. */
+    public static final class Result {
+        public final Status status;
+        @Nullable
+        public final Update update;
+
+        public Result(final Status status, @Nullable final Update update) {
+            this.status = status;
+            this.update = update;
+        }
+    }
+
     private UpdateService() {
     }
 
@@ -109,39 +128,35 @@ public class UpdateService {
     /**
      * Looks for a newer release and, when one exists, posts the notification. Runs off the calling
      * thread (it performs one HTTP request), so the caller must not be the UI thread.
-     *
-     * @return the update that was found, or {@code null} when the installed build is current, the
-     * check failed, or the app was installed by a store that updates it itself.
      */
-    @Nullable
-    public static Update checkForUpdates(final XmppConnectionService service) {
+    public static Result checkForUpdates(final XmppConnectionService service) {
         if (service.installedFromStore()) {
             // A store-managed install is updated by the store; offering an APK would fight it (and
             // F-Droid forbids self-updating).
             Log.d(Config.LOGTAG, TAG + ": skipping the check, the app was installed by a store");
-            return null;
+            return new Result(Status.STORE_MANAGED, null);
         }
         final String json = fetch(service);
         if (json == null) {
-            return null;
+            return new Result(Status.FAILED, null);
         }
         final Update update;
         try {
             update = parse(json);
         } catch (final JSONException | RuntimeException e) {
             Log.d(Config.LOGTAG, TAG + ": could not read the release: " + e.getMessage());
-            return null;
+            return new Result(Status.FAILED, null);
         }
         if (update == null) {
-            return null;
+            return new Result(Status.FAILED, null);
         }
         if (!isNewer(update.version, BuildConfig.VERSION_NAME)) {
             Log.d(Config.LOGTAG, TAG + ": " + BuildConfig.VERSION_NAME + " is up to date");
-            return null;
+            return new Result(Status.UP_TO_DATE, null);
         }
         Log.d(Config.LOGTAG, TAG + ": " + BuildConfig.VERSION_NAME + " can be updated to " + update.version);
         notifyUpdate(service, update);
-        return update;
+        return new Result(Status.UPDATE_AVAILABLE, update);
     }
 
     /** Performs the API call; {@code null} on any failure (offline, rate limit, bad status). */
