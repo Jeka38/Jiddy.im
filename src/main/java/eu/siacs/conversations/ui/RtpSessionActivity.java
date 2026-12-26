@@ -15,11 +15,13 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.opengl.GLException;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.Rational;
 import android.view.KeyEvent;
@@ -61,6 +63,7 @@ import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.util.AvatarWorkerTask;
 import eu.siacs.conversations.ui.util.MainThreadExecutor;
 import eu.siacs.conversations.ui.util.Rationals;
+import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.PermissionUtils;
 import eu.siacs.conversations.utils.TimeFrameUtils;
 import eu.siacs.conversations.xmpp.Jid;
@@ -121,6 +124,11 @@ public class RtpSessionActivity extends XmppActivity
                     RtpEndUserState.INCOMING_CONTENT_ADD);
     private static final List<RtpEndUserState> STATES_CONSIDERED_CONNECTED =
             Arrays.asList(RtpEndUserState.CONNECTED, RtpEndUserState.RECONNECTING);
+    private static final List<RtpEndUserState> STATES_CLOSING_CALL_SCREEN =
+            Arrays.asList(
+                    RtpEndUserState.ENDED,
+                    RtpEndUserState.DECLINED_OR_BUSY,
+                    RtpEndUserState.RETRACTED);
     private static final List<RtpEndUserState> STATES_SHOWING_PIP_PLACEHOLDER =
             Arrays.asList(
                     RtpEndUserState.ACCEPTING_CALL,
@@ -138,6 +146,7 @@ public class RtpSessionActivity extends XmppActivity
     private static final int REQUEST_ACCEPT_CALL = 0x1111;
     private static final int REQUEST_ACCEPT_CONTENT = 0x1112;
     private static final int REQUEST_ADD_CONTENT = 0x1113;
+    private static final int REQUEST_POST_NOTIFICATIONS = 0x1114;
     private WeakReference<JingleRtpConnection> rtpConnectionReference;
 
     private ActivityRtpSessionBinding binding;
@@ -146,6 +155,7 @@ public class RtpSessionActivity extends XmppActivity
     private AlertDialog audioDialog;
     private RtpEndUserState displayedState;
     private Contact displayedContact;
+    private boolean callPermissionPromptShown = false;
 
     private final Handler mHandler = new Handler();
     private final Runnable mTickExecutor =
@@ -251,6 +261,10 @@ public class RtpSessionActivity extends XmppActivity
             }
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    private static boolean closesCallScreen(final RtpEndUserState state) {
+        return STATES_CLOSING_CALL_SCREEN.contains(state);
     }
 
     private boolean isHelpButtonVisible() {
@@ -516,6 +530,45 @@ public class RtpSessionActivity extends XmppActivity
     protected void onBackendConnected() {
         final Intent intent = getIntent();
         if (intent != null) initializeWithIntent(intent);
+        requestCallPermissionsIfNeeded();
+    }
+
+    private void requestCallPermissionsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[] {Manifest.permission.POST_NOTIFICATIONS},
+                    REQUEST_POST_NOTIFICATIONS);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                && !Compatibility.canUseFullScreenIntent(this)
+                && !callPermissionPromptShown) {
+            callPermissionPromptShown = true;
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.call_screen_permission_title)
+                    .setMessage(R.string.call_screen_permission_message)
+                    .setPositiveButton(
+                            R.string.call_screen_permission_action,
+                            (dialog, which) -> openFullScreenIntentSettings())
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
+        }
+    }
+
+    private void openFullScreenIntentSettings() {
+        try {
+            startActivity(Compatibility.fullScreenIntentPermissionIntent(this));
+        } catch (final ActivityNotFoundException e) {
+            try {
+                startActivity(
+                        new Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName())));
+            } catch (final ActivityNotFoundException ignored) {
+                // no settings screen available
+            }
+        }
     }
 
     private void initializeWithIntent(@NonNull final Intent intent) {
@@ -598,10 +651,16 @@ public class RtpSessionActivity extends XmppActivity
     public void onRequestPermissionsResult(
             int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_POST_NOTIFICATIONS) {
+            // Needed only for the incoming-call notification; the call screen itself can
+            // still be used when the user declines.
+            return;
+        }
         final PermissionUtils.PermissionResult permissionResult =
                 PermissionUtils.removeOptionalRtpPermissions(permissions, grantResults);
         if (PermissionUtils.allGranted(permissionResult.grantResults)) {
             if (requestCode == REQUEST_ACCEPT_CALL) {
+                putScreenInCallMode();
                 acceptCall();
             } else if (requestCode == REQUEST_ACCEPT_CONTENT) {
                 acceptContentAdd();
@@ -784,7 +843,7 @@ public class RtpSessionActivity extends XmppActivity
         this.rtpConnectionReference = reference;
         final RtpEndUserState currentState = requireRtpConnection().getEndUserState();
         final boolean verified = requireRtpConnection().isVerified();
-        if (currentState == RtpEndUserState.ENDED) {
+        if (closesCallScreen(currentState)) {
             finish();
             return true;
         }
@@ -1411,7 +1470,7 @@ public class RtpSessionActivity extends XmppActivity
         final ContentAddition contentAddition = getPendingContentAddition();
         final Contact contact = getWith();
         if (account == id.account && id.with.equals(with) && id.sessionId.equals(sessionId)) {
-            if (state == RtpEndUserState.ENDED) {
+            if (closesCallScreen(state)) {
                 finish();
                 return;
             }
@@ -1482,6 +1541,10 @@ public class RtpSessionActivity extends XmppActivity
         }
         final Set<Media> media = actionToMedia(currentIntent.getStringExtra(EXTRA_LAST_ACTION));
         if (Jid.ofEscaped(withExtra).asBareJid().equals(with)) {
+            if (closesCallScreen(state)) {
+                finish();
+                return;
+            }
             runOnUiThread(
                     () -> {
                         updateVerifiedShield(false);

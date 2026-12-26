@@ -5,12 +5,15 @@ import static eu.siacs.conversations.services.EventReceiver.EXTRA_NEEDS_FOREGROU
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.ActivityOptions;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
+import android.net.Uri;
+import android.provider.Settings;
 import android.os.Build;
 import android.os.Bundle;
 import android.preference.Preference;
@@ -209,6 +212,24 @@ public class Compatibility {
 
     public static boolean runsThirtyFour() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+    }
+
+    public static boolean canUseFullScreenIntent(final Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return true;
+        }
+        final NotificationManager notificationManager =
+                context.getSystemService(NotificationManager.class);
+        return notificationManager == null || notificationManager.canUseFullScreenIntent();
+    }
+
+    public static Intent fullScreenIntentPermissionIntent(final Context context) {
+        final Intent intent =
+                new Intent(
+                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:" + context.getPackageName()));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return intent;
     }
 
     @RequiresApi(api = Build.VERSION_CODES.N)

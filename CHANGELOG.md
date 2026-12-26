@@ -17,6 +17,8 @@
 * remove Message Styling (XEP-0393). Formatting characters other than code fences now stay literal
 * **update checking is immediate and manual too**: enabling "Look for updates" and the new "Check for update" item bypass the daily cooldown, and a found release opens the update offer at once in addition to posting the notification
 * the update offer shows what's new for that release in the device language and the download progress as downloaded / total bytes
+* show “No more messages on the server” when the chat archive ends, and only once per personal chat
+* incoming calls open the full-screen call screen; the ring and notification no longer repeat endlessly, missing full-screen/notification permissions are requested, and the call screen closes when the other party hangs up or rejects the call
 
 #### Version 1.0.20
 * add “Unread chats first” in Interface settings. Each group lists unread chats alphabetically, followed by read chats alphabetically. Pinned chats stay on top

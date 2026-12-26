@@ -688,7 +688,7 @@
     <string name="no_location_permission">Jiddy требуется доступ к службам определения местоположения</string>
     <string name="no_market_app_installed">Приложение маркета не установленно.</string>
     <string name="no_microphone_permission">Jiddy требуется доступ к микрофону</string>
-    <string name="no_more_history_on_server">На сервере нет сообщений</string>
+    <string name="no_more_history_on_server">На сервере больше нет сообщений</string>
     <string name="no_name_set_instructions">Имя не установлено.</string>
     <string name="no_permission_to_access_x">Нет разрешения на доступ к %s</string>
     <string name="no_pgp_key">Не найден ключ OpenPGP</string>
@@ -711,6 +711,9 @@
     <string name="not_trusted">Недоверенный</string>
     <string name="not_valid_hostname">Некорректное имя хоста</string>
     <string name="notification_group_calls">Звонки</string>
+    <string name="call_screen_permission_title">Разрешите экран входящего звонка</string>
+    <string name="call_screen_permission_message">Чтобы входящий звонок открывался на весь экран даже при заблокированном телефоне, разрешите Jiddy полноэкранные уведомления.</string>
+    <string name="call_screen_permission_action">Разрешить</string>
     <string name="notification_group_messages">Сообщения</string>
     <string name="notification_group_status_information">Информация о статусе</string>
     <string name="notify_never">Уведомления отключены</string>

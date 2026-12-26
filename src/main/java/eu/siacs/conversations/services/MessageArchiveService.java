@@ -320,6 +320,16 @@ public class MessageArchiveService implements OnAdvancedStreamFeaturesLoaded {
         if (query.hasCallback()) {
             query.callback(done);
         } else {
+            if (done && query.finReceived && query.getConversation() != null
+                    && !query.isCatchup()
+                    && query.getStart() == 0
+                    && query.getActualMessageCount() == 0
+                    && query.getConversation().countMessages() == 0
+                    && query.getConversation().claimNoMoreHistoryOnServerNotice()) {
+                // An archive request for an empty chat returns nothing: tell the user every
+                // time, not only when the end is reached in an ongoing conversation.
+                this.mXmppConnectionService.showErrorToastInUi(R.string.no_more_history_on_server);
+            }
             this.mXmppConnectionService.updateConversationUi();
         }
     }
@@ -375,6 +385,7 @@ public class MessageArchiveService implements OnAdvancedStreamFeaturesLoaded {
     }
 
     private void processFin(Query query, Element fin) {
+        query.finReceived = true;
         boolean complete = fin.getAttributeAsBoolean("complete");
         Element set = fin.findChild("set", "http://jabber.org/protocol/rsm");
         Element last = set == null ? null : set.findChild("last");
@@ -511,6 +522,7 @@ public class MessageArchiveService implements OnAdvancedStreamFeaturesLoaded {
         private PagingOrder pagingOrder = PagingOrder.NORMAL;
         private XmppConnectionService.OnMoreMessagesLoaded callback = null;
         private boolean catchup = true;
+        private boolean finReceived = false;
         public final Version version;
         /** MUC filter for a dedicated PM thread; the IQ still goes to the parent room. */
         private Jid mamWith = null;
@@ -629,7 +641,7 @@ public class MessageArchiveService implements OnAdvancedStreamFeaturesLoaded {
         public void callback(boolean done) {
             if (this.callback != null) {
                 this.callback.onMoreMessagesLoaded(actualCount, conversation);
-                if (done) {
+                if (done && (conversation == null || conversation.claimNoMoreHistoryOnServerNotice())) {
                     this.callback.informUser(R.string.no_more_history_on_server);
                 }
             }

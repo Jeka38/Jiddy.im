@@ -3837,6 +3837,14 @@ public class XmppConnectionService extends Service {
                         callback.informUser(R.string.not_fetching_history_retention_period);
                     }
                 }
+            } else if (!conversation.hasMessagesLeftOnServer()) {
+                // The local history and the server archive are exhausted. Show the notice on
+                // every load-more request, not only on the one that discovered the end, except
+                // in 1:1 chats where it is shown at most once per conversation.
+                callback.onMoreMessagesLoaded(0, conversation);
+                if (conversation.claimNoMoreHistoryOnServerNotice()) {
+                    callback.informUser(R.string.no_more_history_on_server);
+                }
             }
         };
         mDatabaseReaderExecutor.execute(runnable);

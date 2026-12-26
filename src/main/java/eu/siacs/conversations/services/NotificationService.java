@@ -162,6 +162,7 @@ public class NotificationService {
     private static final String INCOMING_CALLS_NOTIFICATION_CHANNEL = "incoming_calls_channel";
     private Ringtone currentlyPlayingRingtone = null;
     private ScheduledFuture<?> vibrationFuture;
+    private AbstractJingleConnection.Id ringingCallId = null;
 
     NotificationService(final XmppConnectionService service) {
         this.mXmppConnectionService = service;
@@ -344,21 +345,18 @@ public class NotificationService {
         final String time = String.valueOf(mXmppConnectionService.getIndividualNotificationPreference(conversation));
         final String channelID = INDIVIDUAL_NOTIFICATION_PREFIX + INCOMING_CALLS_CHANNEL_ID + "_" + uuid + "_" + time;
         try {
+            deleteLegacyAudibleCallChannel(notificationManager, channelID);
             final NotificationChannel incomingCallsChannel = new NotificationChannel(channelID,
                     mXmppConnectionService.getString(R.string.notification_group_calls),
                     NotificationManager.IMPORTANCE_HIGH);
-            incomingCallsChannel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), new AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .build());
+            incomingCallsChannel.setSound(null, null);
             incomingCallsChannel.setShowBadge(false);
             incomingCallsChannel.setLightColor(LED_COLOR);
             incomingCallsChannel.enableLights(true);
             notificationManager.createNotificationChannelGroup(new NotificationChannelGroup(INDIVIDUAL_NOTIFICATION_PREFIX + name + uuid, name + " (" + jid + ")"));
             incomingCallsChannel.setGroup(INDIVIDUAL_NOTIFICATION_PREFIX + name + uuid);
             incomingCallsChannel.setBypassDnd(true);
-            incomingCallsChannel.enableVibration(true);
-            incomingCallsChannel.setVibrationPattern(CALL_PATTERN);
+            incomingCallsChannel.enableVibration(false);
             notificationManager.createNotificationChannel(incomingCallsChannel);
         } catch (Exception e) {
             e.printStackTrace();
@@ -425,23 +423,31 @@ public class NotificationService {
     private void createDefaultCallNotificationChannel(final NotificationManager notificationManager) {
         final String channelID = INCOMING_CALLS_CHANNEL_ID + "_" + DEFAULT;
         try {
+            deleteLegacyAudibleCallChannel(notificationManager, channelID);
             final NotificationChannel incomingCallsChannel = new NotificationChannel(channelID,
                     mXmppConnectionService.getString(R.string.notification_group_calls),
                     NotificationManager.IMPORTANCE_HIGH);
-            incomingCallsChannel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), new AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .build());
+            incomingCallsChannel.setSound(null, null);
             incomingCallsChannel.setShowBadge(false);
             incomingCallsChannel.setLightColor(LED_COLOR);
             incomingCallsChannel.enableLights(true);
             incomingCallsChannel.setGroup("calls");
             incomingCallsChannel.setBypassDnd(true);
-            incomingCallsChannel.enableVibration(true);
-            incomingCallsChannel.setVibrationPattern(CALL_PATTERN);
+            incomingCallsChannel.enableVibration(false);
             notificationManager.createNotificationChannel(incomingCallsChannel);
         } catch (Exception e) {
             e.printStackTrace();
+        }
+    }
+
+    // Older versions configured the call channel with a ringtone and vibration, and also set
+    // FLAG_INSISTENT on every incoming call, so the notification kept re-alerting nonstop.
+    // Channel audio settings are immutable after creation; recreate the old channel once as silent.
+    @RequiresApi(api = Build.VERSION_CODES.O)
+    private void deleteLegacyAudibleCallChannel(final NotificationManager notificationManager, final String channelID) {
+        final NotificationChannel existing = notificationManager.getNotificationChannel(channelID);
+        if (existing != null && (existing.getSound() != null || existing.shouldVibrate())) {
+            notificationManager.deleteNotificationChannel(channelID);
         }
     }
 
@@ -831,12 +837,20 @@ public class NotificationService {
 
     public synchronized void startRinging(final AbstractJingleConnection.Id id, final Set<Media> media) {
         if (id.getContact() == null || isQuietHours(id.getContact().getAccount())) return;
+        if (id.equals(this.ringingCallId)) {
+            // The call can be reported to us more than once (JMI proposal, call integration
+            // callback, late state update). Ringing and the call notification must start only once.
+            Log.d(Config.LOGTAG, "already ringing for " + id + "; ignoring duplicate start");
+            return;
+        }
+        this.ringingCallId = id;
 
         if (tryRingingWithDialerUI(id, media)) {
             return;
         }
 
         showIncomingCallNotification(id, media, toString());
+        launchIncomingCallScreen(id);
         final NotificationManager notificationManager = mXmppConnectionService.getSystemService(NotificationManager.class);
         final int currentInterruptionFilter;
         if (notificationManager != null) {
@@ -887,6 +901,46 @@ public class NotificationService {
         public void run() {
             final Vibrator vibrator = (Vibrator) mXmppConnectionService.getSystemService(Context.VIBRATOR_SERVICE);
             vibrator.vibrate(CALL_PATTERN, -1);
+        }
+    }
+
+    private void launchIncomingCallScreen(final AbstractJingleConnection.Id id) {
+        // Full-screen intents are rejected on Android 14+ until the user grants the special
+        // permission, and even when granted the system only launches them on a locked screen.
+        // Starting the call screen directly makes it behave like a regular incoming call whenever
+        // the platform allows this background/top activity start; the notification remains the
+        // fallback for lock screen and for tapping the call from the shade.
+        final Intent intent = new Intent(mXmppConnectionService, RtpSessionActivity.class);
+        intent.setAction(Intent.ACTION_VIEW);
+        intent.putExtra(RtpSessionActivity.EXTRA_ACCOUNT, id.account.getJid().asBareJid().toEscapedString());
+        intent.putExtra(RtpSessionActivity.EXTRA_WITH, id.with.toEscapedString());
+        intent.putExtra(RtpSessionActivity.EXTRA_SESSION_ID, id.sessionId);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try {
+            mXmppConnectionService.startActivity(intent);
+        } catch (final RuntimeException e) {
+            Log.d(Config.LOGTAG, "unable to open incoming call screen directly", e);
+        }
+    }
+
+    private PendingIntent createFullScreenIntentSettingsPendingIntent() {
+        final Intent intent = Compatibility.fullScreenIntentPermissionIntent(mXmppConnectionService);
+        return PendingIntent.getActivity(
+                mXmppConnectionService,
+                104,
+                intent,
+                s()
+                        ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                        : PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private void addFullScreenPermissionAction(final Builder builder) {
+        if (!Compatibility.canUseFullScreenIntent(mXmppConnectionService)) {
+            builder.addAction(
+                    R.drawable.ic_notification,
+                    mXmppConnectionService.getString(R.string.call_screen_permission_action),
+                    createFullScreenIntentSettingsPendingIntent());
         }
     }
 
@@ -944,8 +998,10 @@ public class NotificationService {
             final SpannableString dismiss = new SpannableString(dismissString);
             dismiss.setSpan(new ForegroundColorSpan(mXmppConnectionService.getResources().getColor(R.color.red700)), 0, dismissString.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             // modifyIncomingCall(builder, contact.getAccount());
+            addFullScreenPermissionAction(builder);
+            builder.setOnlyAlertOnce(true);
+            builder.setSilent(true);
             final Notification notification = builder.build();
-            notification.flags = notification.flags | Notification.FLAG_INSISTENT;
             notify(INCOMING_CALL_NOTIFICATION_ID, notification);
         } else {
             final Contact contact = id.getContact();
@@ -1003,8 +1059,10 @@ public class NotificationService {
             final SpannableString dismiss = new SpannableString(dismissString);
             dismiss.setSpan(new ForegroundColorSpan(mXmppConnectionService.getResources().getColor(R.color.red700)), 0, dismissString.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             modifyIncomingCall(builder, contact.getAccount());
+            addFullScreenPermissionAction(builder);
+            builder.setOnlyAlertOnce(true);
+            builder.setSilent(true);
             final Notification notification = builder.build();
-            notification.flags = notification.flags | Notification.FLAG_INSISTENT;
             notify(INCOMING_CALL_NOTIFICATION_ID, notification);
         }
     }
@@ -1061,6 +1119,7 @@ public class NotificationService {
     }
 
     public void cancelIncomingCallNotification() {
+        this.ringingCallId = null;
         stopSoundAndVibration();
         cancel(INCOMING_CALL_NOTIFICATION_ID);
     }
@@ -1450,16 +1509,8 @@ public class NotificationService {
     }
 
     private void modifyIncomingCall(final Builder mBuilder, Account account) {
-        final SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(mXmppConnectionService);
-        final Resources resources = mXmppConnectionService.getResources();
-        final String ringtone = preferences.getString("call_ringtone", resources.getString(R.string.incoming_call_ringtone));
-        mBuilder.setVibrate(CALL_PATTERN);
-        final Uri uri = Uri.parse(ringtone);
-        try {
-            mBuilder.setSound(fixRingtoneUri(uri));
-        } catch (SecurityException e) {
-            Log.d(Config.LOGTAG, "unable to use custom notification sound " + uri.toString());
-        }
+        // The call ringtone and vibration are played (and looped) by startRinging; the
+        // notification itself must stay silent so it only brings up the incoming call UI.
         mBuilder.setPriority(NotificationCompat.PRIORITY_HIGH);
         setNotificationColor(mBuilder, account);
         if (Build.VERSION.SDK_INT >= 26 && account != null && mXmppConnectionService.getAccounts().size() > 1) {

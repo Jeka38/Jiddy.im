@@ -178,6 +178,7 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
     private boolean showLastSeen;
 
     AlertDialog memoryWarningDialog;
+    private boolean fullScreenIntentPermissionPrompted = false;
 
     long FirstStartTime = -1;
     String PREF_FIRST_START = "FirstStart";
@@ -357,9 +358,37 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
                     permissions(),
                     1);
         }
+        requestFullScreenIntentPermissionIfNeeded();
 
         invalidateActionBarTitle();
         showDialogsIfMainIsOverview();
+    }
+
+    private void requestFullScreenIntentPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                || Compatibility.canUseFullScreenIntent(this)
+                || fullScreenIntentPermissionPrompted) {
+            return;
+        }
+        fullScreenIntentPermissionPrompted = true;
+        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.call_screen_permission_title);
+        builder.setMessage(R.string.call_screen_permission_message);
+        builder.setPositiveButton(R.string.call_screen_permission_action, (dialog, which) -> {
+            try {
+                startActivity(Compatibility.fullScreenIntentPermissionIntent(this));
+            } catch (ActivityNotFoundException e) {
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (ActivityNotFoundException ignored) {
+                    // no settings screen available
+                }
+            }
+        });
+        builder.setNegativeButton(R.string.cancel, null);
+        builder.create().show();
     }
 
     private boolean performRedirectIfNecessary(boolean noAnimation) {
@@ -1429,7 +1458,7 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
 
     @Override
     public void onShowErrorToast(int resId) {
-        runOnUiThread(() -> ToastCompat.makeText(this, resId, ToastCompat.LENGTH_SHORT).show());
+        runOnUiThread(() -> ToastCompat.makeText(this, resId, ToastCompat.LENGTH_LONG).show());
     }
 
     protected void AppUpdate(String Store) {

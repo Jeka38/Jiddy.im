@@ -2499,6 +2499,21 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         final Conversation archive = activity.xmppConnectionService.findArchiveConversation(conversation);
         MessageArchiveService.Query query = activity.xmppConnectionService.getMessageArchiveService().query(conversation, archive, new MamReference(0), timestamp, false);
         if (query != null) {
+            query.setCallback(new XmppConnectionService.OnMoreMessagesLoaded() {
+                @Override
+                public void onMoreMessagesLoaded(final int count, final Conversation loadedConversation) {
+                    if (activity != null && activity.xmppConnectionService != null) {
+                        activity.xmppConnectionService.updateConversationUi();
+                    }
+                }
+
+                @Override
+                public void informUser(final int resId) {
+                    if (activity != null) {
+                        activity.runOnUiThread(() -> ToastCompat.makeText(activity, resId, ToastCompat.LENGTH_LONG).show());
+                    }
+                }
+            });
             ToastCompat.makeText(activity, R.string.fetching_history_from_server, ToastCompat.LENGTH_LONG).show();
         } else {
             ToastCompat.makeText(activity, R.string.not_fetching_history_retention_period, ToastCompat.LENGTH_SHORT).show();

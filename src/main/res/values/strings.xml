@@ -390,7 +390,7 @@
     <string name="error_no_keys_to_trust_server_error">There are no usable keys available for this contact.\nFetching new keys from the server has been unsuccessful. Maybe there is something wrong with your contacts server.</string>
     <string name="error_trustkeys_title">Something went wrong</string>
     <string name="fetching_history_from_server">Fetching history from server</string>
-    <string name="no_more_history_on_server">No more history on server</string>
+    <string name="no_more_history_on_server">No more messages on the server</string>
     <string name="updating">Updating…</string>
     <string name="password_changed">Password changed!</string>
     <string name="could_not_change_password">Could not change password</string>
@@ -1179,6 +1179,9 @@
     <string name="call_bluetooth">Bluetooth headset</string>
     <string name="call_streaming">External device</string>
     <string name="notification_group_calls">Calls</string>
+    <string name="call_screen_permission_title">Allow incoming call screen</string>
+    <string name="call_screen_permission_message">To open incoming calls full screen even when the phone is locked, allow full-screen notifications for Jiddy.</string>
+    <string name="call_screen_permission_action">Allow</string>
     <string name="rtp_state_connecting">Connecting</string>
     <string name="rtp_state_connected">Connected</string>
     <string name="rtp_state_reconnecting">Reconnecting</string>

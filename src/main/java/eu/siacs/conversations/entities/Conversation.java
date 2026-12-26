@@ -201,6 +201,7 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     private static final int MAX_STORED_SEEN_REACTIONS = 200;
     protected final ArrayList<Message> messages = new ArrayList<>();
     public AtomicBoolean messagesLoaded = new AtomicBoolean(true);
+    private final AtomicBoolean noMoreHistoryOnServerNotified = new AtomicBoolean(false);
     protected Account account = null;
     private CharSequence draftMessage;
     private String name;
@@ -309,6 +310,18 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
 
     public boolean hasMessagesLeftOnServer() {
         return messagesLeftOnServer;
+    }
+
+    /**
+     * In a 1:1 chat "no more messages on the server" is worth showing once per conversation;
+     * repeated archive-end requests would otherwise toast it on every scroll/tap. Rooms keep
+     * the previous behaviour.
+     */
+    public boolean claimNoMoreHistoryOnServerNotice() {
+        if (mode == MODE_MULTI) {
+            return true;
+        }
+        return noMoreHistoryOnServerNotified.compareAndSet(false, true);
     }
 
 

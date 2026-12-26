@@ -1861,6 +1861,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
                         + ": received call from "
                         + id.with
                         + ". start ringing");
+        cancelRingingTimeout();
         ringingTimeoutFuture =
                 jingleConnectionManager.schedule(
                         this::ringingTimeout, BUSY_TIME_OUT, TimeUnit.SECONDS);
@@ -1872,17 +1873,22 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     private synchronized void ringingTimeout() {
         Log.d(Config.LOGTAG, id.account.getJid().asBareJid() + ": timeout reached for ringing");
+        boolean missed = false;
         switch (this.state) {
             case PROPOSED -> {
+                missed = true;
                 message.markUnread();
                 rejectCallFromProposed();
             }
             case SESSION_INITIALIZED -> {
+                missed = true;
                 message.markUnread();
                 rejectCallFromSessionInitiate();
             }
         }
-        xmppConnectionService.getNotificationService().pushMissedCallNow(message);
+        if (missed) {
+            xmppConnectionService.getNotificationService().pushMissedCallNow(message);
+        }
     }
 
     private void cancelRingingTimeout() {
@@ -2952,15 +2958,14 @@ public class JingleRtpConnection extends AbstractJingleConnection
 
     @Override
     public synchronized void onCallIntegrationShowIncomingCallUi() {
-        if (isTerminated()) {
+        if (isTerminated() || !isInState(State.PROPOSED, State.SESSION_INITIALIZED)) {
             // there might be race conditions with the call integration service invoking this
-            // callback when the rtp session has already ended.
+            // callback when the rtp session has already ended or the call has been answered.
             Log.w(
                     Config.LOGTAG,
-                    "CallIntegration requested incoming call UI but session was already terminated");
+                    "CallIntegration requested incoming call UI but session is not ringing anymore");
             return;
         }
-        // TODO apparently this can be called too early as well?
         xmppConnectionService.getNotificationService().startRinging(id, getMedia());
     }
 
