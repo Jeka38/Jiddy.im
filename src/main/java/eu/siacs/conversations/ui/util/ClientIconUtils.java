@@ -37,14 +37,6 @@ public final class ClientIconUtils {
         return reloaded || pending;
     }
 
-    /** Explicit rescan after importing a pack. */
-    public static int forceRefreshIcons(final Context context) {
-        final ClientIconSet iconSet = ClientIconSet.get(context);
-        iconSet.refreshIfChanged(true);
-        uiRefreshPending = true;
-        return iconSet.getIconCount();
-    }
-
     public static boolean applyRosterClientIcon(final ImageView imageView, final Contact contact) {
         if (imageView == null || contact == null) {
             return false;

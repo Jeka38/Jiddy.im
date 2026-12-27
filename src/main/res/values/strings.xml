@@ -963,9 +963,6 @@
     <string name="select_client_icons_pack">Select client icon pack</string>
     <string name="client_icons_import_done">Loaded %1$d client icons</string>
     <string name="client_icons_import_failed">Could not import the icon pack</string>
-    <string name="rescan_client_icons">Reload client icons</string>
-    <string name="rescan_client_icons_summary">Reread the imported pack and Download/Jiddy/client_icons</string>
-    <string name="rescan_client_icons_done">Loaded %1$d client icons</string>
     <string name="pref_prefer_xmpp_avatar">Prefer XMPP avatar</string>
     <string name="group_chat_members">Participants</string>
     <string name="message_deleted">Message was deleted</string>

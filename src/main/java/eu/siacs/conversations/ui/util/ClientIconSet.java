@@ -5,7 +5,6 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
-import android.os.Environment;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.DisplayMetrics;
@@ -39,10 +38,9 @@ import eu.siacs.conversations.utils.FileUtils;
 /**
  * Client icons loaded from user supplied Psi+ {@code .jisp}/{@code .zip} icon packs.
  *
- * <p>Only the PNG files and the {@code icondef.xml} mapping stored inside the pack are used. An
- * icon pack imported from the settings is kept in the app-private {@code client_icons} directory;
- * packs placed in {@code Download/Jiddy/client_icons} are also picked up. Files are reloaded when
- * they change.
+ * <p>Only the image files and the {@code icondef.xml} mapping stored inside the pack are used. An
+ * icon pack imported from the settings is kept in the app-private {@code client_icons} directory.
+ * Files are reloaded when they change.
  */
 public final class ClientIconSet {
     private static final String ICONDEF_FILE = "icondef.xml";
@@ -82,12 +80,6 @@ public final class ClientIconSet {
             instance = new ClientIconSet(context);
         }
         return instance;
-    }
-
-    /** Folder scanned for hand-installed icon packs (hot-swapped when files change). */
-    public static File getExternalDirectory(final Context context) {
-        final File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        return new File(new File(downloads, "Jiddy"), DIRECTORY);
     }
 
     /** App-private folder where an icon pack picked in the settings is imported. */
@@ -349,14 +341,13 @@ public final class ClientIconSet {
         iconsByNormalizedName.clear();
         iconKeys.clear();
         // The bundled Psi+ default pack provides the base icon set. The app-private imported
-        // pack overrides it, and the public Download folder is processed last and therefore wins
-        // on equal matches and on files with the same name.
+        // pack is scanned afterwards and therefore overrides it on equal matches and on files
+        // with the same name.
         final File bundledPack = ensureBundledPack();
         if (bundledPack != null) {
             loadArchive(bundledPack);
         }
         scanDirectory(getImportedDirectory(context), 0);
-        scanDirectory(getExternalDirectory(context), 0);
     }
 
     private void scanDirectory(final File directory, final int depth) {
@@ -700,9 +691,7 @@ public final class ClientIconSet {
 
     private String computeSignature() {
         final StringBuilder builder = new StringBuilder();
-        for (File directory : Arrays.asList(getImportedDirectory(context), getExternalDirectory(context))) {
-            appendSignature(builder, directory, "", 0);
-        }
+        appendSignature(builder, getImportedDirectory(context), "", 0);
         return builder.toString();
     }
 

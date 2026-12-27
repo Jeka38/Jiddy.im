@@ -1148,19 +1148,6 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
                 return true;
             });
         }
-        final Preference rescanClientIcons = mSettingsFragment.findPreference("rescan_client_icons");
-        if (rescanClientIcons != null) {
-            if (!clientIconPreferences.contains(rescanClientIcons)) {
-                clientIconPreferences.add(rescanClientIcons);
-            }
-            if (rescanClientIcons.getParent() != null) {
-                clientIconsParent = rescanClientIcons.getParent();
-            }
-            rescanClientIcons.setOnPreferenceClickListener(preference -> {
-                reloadClientIcons();
-                return true;
-            });
-        }
         if (clientIconsParent != null) {
             final boolean showClientIcons = PreferenceManager.getDefaultSharedPreferences(this)
                     .getBoolean(SHOW_CLIENT_ICONS, getResources().getBoolean(R.bool.show_client_icons));
@@ -1219,18 +1206,6 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         startActivityForResult(Intent.createChooser(intent, getString(R.string.select_client_icons_pack)), REQUEST_IMPORT_CLIENT_ICONS);
-    }
-
-    private void reloadClientIcons() {
-        new Thread(() -> {
-            final int count = ClientIconUtils.forceRefreshIcons(getApplicationContext());
-            runOnUiThread(() -> {
-                Toast.makeText(this, getString(R.string.rescan_client_icons_done, count), Toast.LENGTH_LONG).show();
-                if (xmppConnectionService != null) {
-                    xmppConnectionService.updateConversationUi();
-                }
-            });
-        }).start();
     }
 
     private void updateTheme() {

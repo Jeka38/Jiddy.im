@@ -892,9 +892,6 @@
     <string name="select_client_icons_pack">Выберите набор иконок клиентов</string>
     <string name="client_icons_import_done">Загружено иконок клиентов: %1$d</string>
     <string name="client_icons_import_failed">Не удалось импортировать набор иконок</string>
-    <string name="rescan_client_icons">Перезагрузить иконки клиентов</string>
-    <string name="rescan_client_icons_summary">Перечитать импортированный набор и Download/Jiddy/client_icons</string>
-    <string name="rescan_client_icons_done">Загружено иконок клиентов: %1$d</string>
     <string name="pref_prefer_xmpp_avatar">Предпочитаемый аватар XMPP</string>
     <string name="pref_prefer_xmpp_avatar_summary">Предпочитать XMPP-аватар пользователя аватару из адресной книги</string>
     <string name="pref_presence_settings">Доступность</string>

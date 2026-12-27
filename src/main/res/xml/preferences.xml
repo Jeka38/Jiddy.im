@@ -232,10 +232,6 @@
             android:title="@string/import_client_icons"
             android:summary="@string/import_client_icons_summary"
             android:key="import_client_icons" />
-        <Preference
-            android:title="@string/rescan_client_icons"
-            android:summary="@string/rescan_client_icons_summary"
-            android:key="rescan_client_icons" />
         <SwitchPreference
             android:defaultValue="@bool/prefer_xmpp_avatar"
             android:key="prefer_xmpp_avatar"
