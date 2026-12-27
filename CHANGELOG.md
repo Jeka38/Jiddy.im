@@ -1,6 +1,8 @@
 ### Changelog
 
 #### Version 1.0.22
+* internal file manager for "Choose file": browse folders and select multiple files from different folders in one attachment session
+* fix the internal video viewer starting two players at once (double sound) and keeping audio playing after leaving the viewer
 * download app updates into the public Downloads folder (`Download/jiddy-update.apk`) instead of private app storage, and remove old update files before downloading
 
 #### Version 1.0.21

@@ -361,6 +361,13 @@
     <string name="smp_requested">Contact requested SMP verification</string>
     <string name="conversations_foreground_service" translatable="false">Jiddy</string>
     <string name="choose_file">Choose file</string>
+    <string name="local_file_picker_title">File manager</string>
+    <string name="local_file_picker_permission">Allow access to all files to browse folders and select files from different folders for sending.</string>
+    <string name="local_file_picker_grant">Allow access</string>
+    <string name="local_file_picker_empty">This folder is empty</string>
+    <string name="local_file_picker_folder">Folder</string>
+    <string name="local_file_picker_selected_count">Selected files: %1$d</string>
+    <string name="internal_storage">Internal storage</string>
     <string name="download_x_file">Download %s</string>
     <string name="delete_x_file">Delete %s</string>
     <string name="file">file</string>

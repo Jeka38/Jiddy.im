@@ -167,6 +167,13 @@
     <string name="choose_account">Выберите аккаунт</string>
     <string name="choose_camera_app">Выберите приложение камеры</string>
     <string name="choose_file">Выбрать файл</string>
+    <string name="local_file_picker_title">Файловый менеджер</string>
+    <string name="local_file_picker_permission">Разрешите доступ ко всем файлам, чтобы просматривать папки и выбирать файлы из разных папок для отправки.</string>
+    <string name="local_file_picker_grant">Разрешить доступ</string>
+    <string name="local_file_picker_empty">Папка пуста</string>
+    <string name="local_file_picker_folder">Папка</string>
+    <string name="local_file_picker_selected_count">Выбрано файлов: %1$d</string>
+    <string name="internal_storage">Внутренняя память</string>
     <string name="choose_participants">Выберите участников</string>
     <string name="choose_presence">Выбрать устройство</string>
     <string name="call_all_devices">Все устройства</string>

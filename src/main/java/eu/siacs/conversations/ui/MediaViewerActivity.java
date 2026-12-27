@@ -2,7 +2,6 @@ package eu.siacs.conversations.ui;
 
 import static eu.siacs.conversations.utils.StorageHelper.getConversationsDirectory;
 
-import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -29,7 +28,6 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 
-import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
@@ -64,8 +62,6 @@ import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.databinding.ActivityMediaViewerBinding;
 import eu.siacs.conversations.persistance.FileBackend;
-import eu.siacs.conversations.ui.util.Rationals;
-import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.MimeUtils;
 import me.drakeet.support.toast.ToastCompat;
@@ -93,6 +89,10 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
     private boolean viewerInitialized = false;
     private MediaPagerAdapter pagerAdapter;
     private StyledPlayerView currentVideoView;
+    private MediaSessionCompat mediaSession;
+    private int playbackGeneration = 0;
+    private int activeVideoPosition = -1;
+    private boolean videoPreparing = false;
 
     private static class ViewerItem {
         final Uri uri;
@@ -235,8 +235,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         builder.setMessage(R.string.delete_file_dialog_msg);
         builder.setPositiveButton(R.string.confirm, (dialog, which) -> {
             if (mFile != null && this.xmppConnectionService.getFileBackend().deleteFile(mFile)) {
-                releasePlayerForPageChange();
-                currentVideoView = null;
+                stopPlayer();
                 items.remove(currentIndex);
                 pages.clear();
                 if (items.isEmpty()) {
@@ -368,14 +367,29 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         if (!viewerInitialized || position < 0 || position >= items.size()) {
             return;
         }
-        currentIndex = position;
         final ViewerItem item = items.get(position);
+        if (item.isVideo() && position == activeVideoPosition
+                && (videoPreparing || player != null)) {
+            // ViewPager can report the same page from both setCurrentItem and the initial post;
+            // starting a second ExoPlayer here would play the audio twice and leave an orphan
+            // player running after the viewer is closed.
+            currentIndex = position;
+            mFileUri = item.uri;
+            mFile = item.localFile();
+            isVideo = true;
+            isImage = false;
+            return;
+        }
+        final int generation = ++playbackGeneration;
+        currentIndex = position;
         mFileUri = item.uri;
         mFile = item.localFile();
         isVideo = item.isVideo();
         isImage = !isVideo;
+        videoPreparing = false;
         releasePlayerForPageChange();
         currentVideoView = null;
+        activeVideoPosition = -1;
         if (isVideo) {
             final MediaPage page = pages.get(position);
             if (page == null) {
@@ -387,7 +401,9 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
             page.image.setVisibility(View.GONE);
             page.video.setVisibility(View.VISIBLE);
             currentVideoView = page.video;
-            DisplayVideo(item.uri, page.video, position);
+            activeVideoPosition = position;
+            videoPreparing = true;
+            DisplayVideo(item.uri, page.video, position, generation);
         } else {
             final MediaPage page = pages.get(position);
             if (page != null) {
@@ -469,9 +485,18 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
             player.release();
             player = null;
         }
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Exception ignored) {
+            }
+            mediaSession = null;
+        }
     }
 
-    private void DisplayVideo(final Uri uri, final StyledPlayerView videoView, final int position) {
+    private void DisplayVideo(final Uri uri, final StyledPlayerView videoView,
+                              final int position, final int generation) {
         new Thread(() -> {
             int videoHeight = 0;
             int videoWidth = 0;
@@ -514,9 +539,11 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
             final int finalWidth = videoWidth;
             final int finalRotation = videoRotation;
             runOnUiThread(() -> {
-                if (currentIndex != position || currentVideoView != videoView) {
+                if (generation != playbackGeneration || currentIndex != position
+                        || currentVideoView != videoView) {
                     return;
                 }
+                videoPreparing = false;
                 height = finalHeight;
                 width = finalWidth;
                 rotation = finalRotation;
@@ -526,15 +553,19 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
                         rotateScreen(width, height, rotation);
                     }
                 }
-                initializePlayer(uri, videoView);
+                initializePlayer(uri, videoView, generation);
             });
         }).start();
     }
 
-    private void initializePlayer(final Uri uri, final StyledPlayerView videoView) {
+    private void initializePlayer(final Uri uri, final StyledPlayerView videoView,
+                                  final int generation) {
         try {
-            if (currentVideoView != videoView) {
+            if (generation != playbackGeneration || currentVideoView != videoView) {
                 return;
+            }
+            if (player != null) {
+                releasePlayerForPageChange();
             }
             videoView.setVisibility(View.VISIBLE);
             player = new ExoPlayer.Builder(this).build();
@@ -545,11 +576,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
                     if (isPlaying) {
                         hideFAB();
                     } else {
-                        if (Compatibility.runsTwentyFour() && isInPictureInPictureMode()) {
-                            hideFAB();
-                        } else {
-                            showFAB();
-                        }
+                        showFAB();
                     }
                 }
 
@@ -567,47 +594,13 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
             final MediaSessionConnector connector = new MediaSessionConnector(session);
             connector.setPlayer(player);
             session.setActive(true);
+            mediaSession = session;
             requestAudioFocus();
             setVolumeControlStream(AudioManager.STREAM_MUSIC);
 //            binding.messageVideoView.setOnTouchListener((view, motionEvent) -> gestureDetector.onTouchEvent(motionEvent));
         } catch (Exception e) {
             e.printStackTrace();
             open();
-        }
-    }
-
-    @RequiresApi(api = Build.VERSION_CODES.N)
-    private void PIPVideo() {
-        try {
-            if (currentVideoView != null) {
-                currentVideoView.hideController();
-            }
-            binding.speedDial.setVisibility(View.GONE);
-            if (supportsPIP()) {
-                if (Compatibility.runsTwentySix()) {
-                    final Rational rational = new Rational(width, height);
-                    final Rational clippedRational = Rationals.clip(rational);
-                    final PictureInPictureParams params = new PictureInPictureParams.Builder()
-                            .setAspectRatio(clippedRational)
-                            .build();
-                    this.enterPictureInPictureMode(params);
-                } else {
-                    this.enterPictureInPictureMode();
-                }
-            }
-        } catch (final IllegalStateException e) {
-            // this sometimes happens on Samsung phones (possibly when Knox is enabled)
-            Log.w(Config.LOGTAG, "unable to enter picture in picture mode", e);
-        }
-    }
-
-    @Override
-    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
-        if (isInPictureInPictureMode) {
-            startPlayer();
-            hideFAB();
-        } else {
-            showFAB();
         }
     }
 
@@ -629,20 +622,9 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
 
     @Override
     public void onBackPressed() {
-        if (isVideo && isPlaying() && supportsPIP()) {
-            PIPVideo();
-        } else {
-            super.onBackPressed();
-        }
-    }
-
-    @RequiresApi(api = Build.VERSION_CODES.N)
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (isVideo) {
-            PIPVideo();
-        }
+        stopPlayer();
+        releaseAudiFocus();
+        super.onBackPressed();
     }
 
     private int getRotation(Uri image) {
@@ -673,11 +655,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         if (player != null && isVideo && isPlaying()) {
             player.setPlayWhenReady(false);
             player.getPlaybackState();
-            if (Compatibility.runsTwentyFour() && isInPictureInPictureMode()) {
-                hideFAB();
-            } else {
-                showFAB();
-            }
+            showFAB();
         }
     }
 
@@ -690,25 +668,12 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
     }
 
     private void stopPlayer() {
-        if (player != null && isVideo) {
-            if (supportsPIP()) {
-                finishAndRemoveTask();
-            }
-            if (isPlaying()) {
-                player.stop();
-            }
-            if (currentVideoView != null) {
-                currentVideoView.setPlayer(null);
-            }
-            player.release();
-            player = null;
-            currentVideoView = null;
-            if (Compatibility.runsTwentyFour() && isInPictureInPictureMode()) {
-                hideFAB();
-            } else {
-                showFAB();
-            }
-        }
+        playbackGeneration++;
+        videoPreparing = false;
+        activeVideoPosition = -1;
+        releasePlayerForPageChange();
+        currentVideoView = null;
+        releaseAudiFocus();
     }
 
     private boolean isPlaying() {
@@ -744,11 +709,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
 
     @Override
     public void onPause() {
-        if (Compatibility.runsTwentyFour() && isInPictureInPictureMode()) {
-            startPlayer();
-        } else {
-            pausePlayer();
-        }
+        pausePlayer();
         WindowManager.LayoutParams layout = getWindow().getAttributes();
         if (useMaxBrightness()) {
             layout.screenBrightness = -1;
@@ -762,7 +723,6 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
     @Override
     public void onStop() {
         stopPlayer();
-        releaseAudiFocus();
         WindowManager.LayoutParams layout = getWindow().getAttributes();
         if (useMaxBrightness()) {
             layout.screenBrightness = -1;
@@ -771,6 +731,12 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setRequestedOrientation(oldOrientation);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopPlayer();
+        super.onDestroy();
     }
 
     @Override
@@ -814,11 +780,4 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         binding.speedDial.hide();
     }
 
-    private boolean supportsPIP() {
-        if (Compatibility.runsTwentyFour()) {
-            return this.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
-        } else {
-            return false;
-        }
-    }
 }

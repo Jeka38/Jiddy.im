@@ -3582,7 +3582,7 @@ public class ConversationFragment extends XmppFragment
             if (!hasPermissions(attachmentChoice, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 return;
             }
-        } else if ((attachmentChoice == ATTACHMENT_CHOICE_CHOOSE_FILE || attachmentChoice == ATTACHMENT_CHOICE_CHOOSE_IMAGE || attachmentChoice == ATTACHMENT_CHOICE_CHOOSE_VIDEO) && !Compatibility.runsThirtyThree()) {
+        } else if ((attachmentChoice == ATTACHMENT_CHOICE_CHOOSE_IMAGE || attachmentChoice == ATTACHMENT_CHOICE_CHOOSE_VIDEO) && !Compatibility.runsThirtyThree()) {
             if (!hasPermissions(attachmentChoice, Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE) && !Compatibility.runsThirtyThree()) {
                 return;
             } else if (Compatibility.runsThirtyThree() && !hasPermissions(attachmentChoice,
@@ -3966,11 +3966,12 @@ public class ConversationFragment extends XmppFragment
             intent.setFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION & Intent.FLAG_GRANT_READ_URI_PERMISSION);
             intent.setAction(MediaStore.ACTION_IMAGE_CAPTURE);
         } else if (attachmentChoice == ATTACHMENT_CHOICE_CHOOSE_FILE) {
-            chooser = true;
-            intent.setType("*/*");
-            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setAction(Intent.ACTION_GET_CONTENT);
+            final Context context = getActivity();
+            if (context != null) {
+                startActivityForResult(new Intent(context, LocalFilePickerActivity.class), attachmentChoice);
+                activity.overridePendingTransition(R.animator.fade_in, R.animator.fade_out);
+                return;
+            }
         } else if (attachmentChoice == ATTACHMENT_CHOICE_RECORD_VOICE) {
             backPressedLeaveVoiceRecorder.setEnabled(true);
             recordVoice();
