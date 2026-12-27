@@ -52,6 +52,8 @@
     <bool name="play_gif_inside">true</bool>
     <bool name="prefer_xmpp_avatar">true</bool>
     <bool name="show_links_inside">true</bool>
+    <bool name="quick_reaction">true</bool>
+    <string name="default_quick_reaction" translatable="false">👍</string>
     <bool name="check_for_updates">true</bool>
     <bool name="show_http_upload_description">true</bool>
     <bool name="show_maps_inside">false</bool>

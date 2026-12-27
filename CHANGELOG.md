@@ -1,6 +1,7 @@
 ### Changelog
 
 #### Version 1.0.21
+* double tap a message to set or remove a quick reaction; choose the default reaction and enable or disable quick reactions in Interface settings → Reactions
 * hide attachment links and file names in messages; file names are shown only for MP3 files, and a link repeated in the body no longer draws a duplicate image preview
 * swipe through all image and video attachments of a chat in the internal viewer
 * register directly on the first suggested server: Monocles defaults are gone, providers are listed before manual entry, and XEP-0077 captcha forms can be completed to create the account and log in

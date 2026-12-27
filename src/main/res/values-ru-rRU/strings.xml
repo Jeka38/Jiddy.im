@@ -1531,6 +1531,13 @@
     <string name="confirm_delete_attachment_summary">Хотите пропустить подтверждение при удалении локального файла из чата?</string>
     <string name="pref_confirm_delete_attachment">Пропустить подтверждение удаления файлов из чатов</string>
     <string name="message_reaction">Отправить реакцию</string>
+    <string name="pref_reactions">Реакции</string>
+    <string name="pref_quick_reaction">Быстрая реакция</string>
+    <string name="pref_quick_reaction_summary">Двойное нажатие на сообщение ставит или снимает реакцию по умолчанию</string>
+    <string name="pref_quick_reaction_emoji">Реакция по умолчанию</string>
+    <string name="pref_quick_reaction_emoji_summary">Выберите эмодзи для быстрой реакции</string>
+    <string name="pref_quick_reaction_emoji_value">Текущая реакция: %1$s</string>
+    <string name="pref_quick_reaction_emoji_dialog">Выберите реакцию</string>
     <string name="show_reactions">Кто отреагировал</string>
     <string name="show_message">Показать сообщение</string>
     <plurals name="reaction_count">

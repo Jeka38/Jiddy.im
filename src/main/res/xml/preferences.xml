@@ -145,6 +145,18 @@
                 android:summary="@string/pref_show_record_voice_btn_summary"
                 android:title="@string/pref_show_record_voice_btn" />
         </PreferenceCategory>
+        <PreferenceCategory android:title="@string/pref_reactions">
+            <SwitchPreference
+                android:defaultValue="@bool/quick_reaction"
+                android:key="quick_reaction"
+                android:summary="@string/pref_quick_reaction_summary"
+                android:title="@string/pref_quick_reaction" />
+            <Preference
+                android:dependency="quick_reaction"
+                android:key="quick_reaction_emoji"
+                android:summary="@string/pref_quick_reaction_emoji_summary"
+                android:title="@string/pref_quick_reaction_emoji" />
+        </PreferenceCategory>
         <PreferenceCategory android:title="@string/pref_expert_options_other">
         <SwitchPreference
             android:defaultValue="@bool/show_muc_status_messages"

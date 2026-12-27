@@ -46,8 +46,14 @@ import androidx.exifinterface.media.ExifInterface;
 import eu.siacs.conversations.utils.CameraUtils;
 import eu.siacs.conversations.utils.FileUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -63,9 +69,20 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import android.provider.MediaStore;
+import android.util.TypedValue;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import eu.siacs.conversations.BuildConfig;
 import eu.siacs.conversations.Config;
@@ -146,6 +163,8 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
     public static final String RESEND_DELAY = "resend_delay";
     public static final String LARGE_FONT_FOR_MUC_STATUS = "large_font_for_muc_status";
     public static final String SHOW_MUC_STATUS_MESSAGES = "show_muc_status_messages";
+    public static final String QUICK_REACTION = "quick_reaction";
+    public static final String QUICK_REACTION_EMOJI = "quick_reaction_emoji";
 
     public static final int REQUEST_IMPORT_GIFS = 0xbf8706;
     public static final int REQUEST_IMPORT_SMILES = 0xbf8707;
@@ -162,6 +181,90 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
     private SettingsFragment mSettingsFragment;
     private PreferenceGroup clientIconsParent;
     private final List<Preference> clientIconPreferences = new ArrayList<>();
+    private Preference quickReactionEmojiPreference;
+    private static volatile List<EmojiOption> cachedEmojiOptions;
+
+    private static final class EmojiOption {
+        final String emoji;
+        final int order;
+        final String keywords;
+
+        EmojiOption(final String emoji, final int order, final String keywords) {
+            this.emoji = emoji;
+            this.order = order;
+            this.keywords = keywords;
+        }
+    }
+
+    private interface OnEmojiSelected {
+        void onSelected(String emoji);
+    }
+
+    private static final class EmojiGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final List<EmojiOption> all = new ArrayList<>();
+        private final List<EmojiOption> visible = new ArrayList<>();
+        private final OnEmojiSelected listener;
+        private final int cellHeight;
+
+        EmojiGridAdapter(final OnEmojiSelected listener, final int cellHeight) {
+            this.listener = listener;
+            this.cellHeight = cellHeight;
+        }
+
+        void setItems(final List<EmojiOption> items) {
+            all.clear();
+            all.addAll(items);
+            visible.clear();
+            visible.addAll(items);
+            notifyDataSetChanged();
+        }
+
+        void filter(final String query) {
+            final String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+            visible.clear();
+            if (q.isEmpty()) {
+                visible.addAll(all);
+            } else {
+                for (final EmojiOption option : all) {
+                    if (option.keywords.contains(q)) {
+                        visible.add(option);
+                    }
+                }
+            }
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(final ViewGroup parent, final int viewType) {
+            final TextView view = new TextView(parent.getContext());
+            final GridLayoutManager.LayoutParams params = new GridLayoutManager.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, cellHeight);
+            view.setLayoutParams(params);
+            view.setGravity(Gravity.CENTER);
+            view.setSingleLine(true);
+            view.setIncludeFontPadding(false);
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+            final TypedValue background = new TypedValue();
+            if (parent.getContext().getTheme().resolveAttribute(
+                    android.R.attr.selectableItemBackgroundBorderless, background, true)) {
+                view.setBackgroundResource(background.resourceId);
+            }
+            return new RecyclerView.ViewHolder(view) {};
+        }
+
+        @Override
+        public void onBindViewHolder(final RecyclerView.ViewHolder holder, final int position) {
+            final EmojiOption option = visible.get(position);
+            final TextView view = (TextView) holder.itemView;
+            view.setText(option.emoji);
+            view.setOnClickListener(v -> listener.onSelected(option.emoji));
+        }
+
+        @Override
+        public int getItemCount() {
+            return visible.size();
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -613,6 +716,15 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
                 return true;
             });
             isQuickShareAttachmentChoiceChecked = ((SwitchPreference) QuickShareAttachmentChoicePreference).isChecked();
+        }
+
+        quickReactionEmojiPreference = mSettingsFragment.findPreference(QUICK_REACTION_EMOJI);
+        if (quickReactionEmojiPreference != null) {
+            updateQuickReactionEmojiSummary();
+            quickReactionEmojiPreference.setOnPreferenceClickListener(preference -> {
+                showQuickReactionEmojiPicker();
+                return true;
+            });
         }
 
         changeOmemoSettingSummary();
@@ -1128,6 +1240,118 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
         }
     }
 
+    private String getQuickReactionEmoji() {
+        final String fallback = getString(R.string.default_quick_reaction);
+        final String value = PreferenceManager.getDefaultSharedPreferences(this)
+                .getString(QUICK_REACTION_EMOJI, fallback);
+        return value == null || value.trim().isEmpty() ? fallback : value;
+    }
+
+    private void updateQuickReactionEmojiSummary() {
+        if (quickReactionEmojiPreference != null) {
+            quickReactionEmojiPreference.setSummary(
+                    getString(R.string.pref_quick_reaction_emoji_value, getQuickReactionEmoji()));
+        }
+    }
+
+    private List<EmojiOption> loadEmojiOptions() {
+        final List<EmojiOption> options = new ArrayList<>();
+        try (InputStream is = getResources().openRawResource(R.raw.emoji)) {
+            final ByteArrayOutputStream out = new ByteArrayOutputStream();
+            final byte[] buffer = new byte[8192];
+            int read;
+            while ((read = is.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            final JSONArray array = new JSONArray(new String(out.toByteArray(), StandardCharsets.UTF_8));
+            for (int i = 0; i < array.length(); i++) {
+                final JSONObject item = array.optJSONObject(i);
+                if (item == null) continue;
+                final String emoji = item.optString("unicode");
+                if (emoji.isEmpty()) continue;
+                final StringBuilder keywords = new StringBuilder(emoji.toLowerCase(Locale.ROOT));
+                appendKeywords(keywords, item.optJSONArray("shortcodes"));
+                appendKeywords(keywords, item.optJSONArray("tags"));
+                appendKeywords(keywords, item.optJSONArray("emoticon"));
+                options.add(new EmojiOption(emoji, item.optInt("order", Integer.MAX_VALUE),
+                        keywords.toString()));
+            }
+            options.sort((a, b) -> Integer.compare(a.order, b.order));
+        } catch (Exception e) {
+            Log.e(Config.LOGTAG, "unable to load emoji list", e);
+        }
+        return options;
+    }
+
+    private static void appendKeywords(final StringBuilder builder, final JSONArray values) {
+        if (values == null) return;
+        for (int i = 0; i < values.length(); i++) {
+            final String value = values.optString(i);
+            if (value != null && !value.isEmpty()) {
+                builder.append(' ').append(value.toLowerCase(Locale.ROOT));
+            }
+        }
+    }
+
+    private void showQuickReactionEmojiPicker() {
+        final View content = getLayoutInflater().inflate(R.layout.dialog_emoji_picker, null);
+        final EditText search = content.findViewById(R.id.emoji_search);
+        final RecyclerView grid = content.findViewById(R.id.emoji_grid);
+        final int columns = 8;
+        grid.setLayoutManager(new GridLayoutManager(this, columns));
+        final int cellHeight = Math.round(getResources().getDisplayMetrics().density * 46);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.pref_quick_reaction_emoji_dialog)
+                .setView(content)
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        final EmojiGridAdapter adapter = new EmojiGridAdapter(emoji -> {
+            PreferenceManager.getDefaultSharedPreferences(this).edit()
+                    .putString(QUICK_REACTION_EMOJI, emoji).apply();
+            updateQuickReactionEmojiSummary();
+            dialog.dismiss();
+        }, cellHeight);
+        grid.setAdapter(adapter);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                adapter.filter(s == null ? "" : s.toString());
+            }
+        });
+        final List<EmojiOption> cached = cachedEmojiOptions;
+        if (cached != null && !cached.isEmpty()) {
+            adapter.setItems(cached);
+        } else {
+            new Thread(() -> {
+                final List<EmojiOption> loaded = loadEmojiOptions();
+                if (!loaded.isEmpty()) {
+                    cachedEmojiOptions = loaded;
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    adapter.setItems(loaded);
+                    adapter.filter(search.getText() == null ? "" : search.getText().toString());
+                });
+            }).start();
+        }
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setLayout(
+                        Math.round(getResources().getDisplayMetrics().widthPixels * 0.92f),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+        });
+        dialog.show();
+    }
+
     private void changeOmemoSettingSummary() {
         final ListPreference omemoPreference =
                 (ListPreference) mSettingsFragment.findPreference(OMEMO_SETTING);
@@ -1316,6 +1540,8 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             } else {
                 xmppConnectionService.cancelUpdateCheck();
             }
+        } else if (name.equals(QUICK_REACTION_EMOJI)) {
+            updateQuickReactionEmojiSummary();
         } else if (name.equals("show_record_voice_btn")) {
             recreate();
         } else if (name.equals(AUTOMATIC_MESSAGE_DELETION)) {

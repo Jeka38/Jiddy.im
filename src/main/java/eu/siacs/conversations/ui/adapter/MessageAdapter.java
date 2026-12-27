@@ -206,6 +206,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     private boolean mLargeFontForMucStatus = false;
     private boolean mShowMucStatusMessages = true;
     private boolean mShowJoinLeave = false;
+    private static final String QUICK_REACTION = "quick_reaction";
+    private static final String QUICK_REACTION_EMOJI = "quick_reaction_emoji";
     private final boolean mForceNames;
     private final Map<String, String> mucNameCache = new HashMap<>();
     private final Map<String, List<Message>> attachmentGroups = new HashMap<>();
@@ -505,15 +507,20 @@ public class MessageAdapter extends ArrayAdapter<Message> {
      * quick-reaction button. Reactions are only shown for messages the server/client can address
      * (have a stable id).
      */
-    private void bindReactions(final ViewHolder viewHolder, final Message message, final int type) {
-        if (viewHolder.reactions == null) {
-            return;
-        }
-        final boolean available = message.getConversation() instanceof Conversation
+    private static boolean isReactionAvailable(final Message message) {
+        return message != null
+                && message.getConversation() instanceof Conversation
                 && !message.isReaction()
                 && message.getType() != Message.TYPE_STATUS
                 && message.getType() != Message.TYPE_RTP_SESSION
                 && message.reactionId() != null;
+    }
+
+    private void bindReactions(final ViewHolder viewHolder, final Message message, final int type) {
+        if (viewHolder.reactions == null) {
+            return;
+        }
+        final boolean available = isReactionAvailable(message);
         if (viewHolder.reaction_button != null) {
             viewHolder.reaction_button.setVisibility(available ? View.VISIBLE : View.GONE);
             if (available) {
@@ -718,6 +725,65 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         if (mConversationFragment != null) {
             mConversationFragment.toggleReaction(message, emoji);
         }
+    }
+
+    private String quickReactionEmoji() {
+        final String fallback = activity.getString(R.string.default_quick_reaction);
+        final String emoji = PreferenceManager.getDefaultSharedPreferences(activity)
+                .getString(QUICK_REACTION_EMOJI, fallback);
+        return emoji == null || emoji.trim().isEmpty() ? fallback : emoji;
+    }
+
+    private boolean quickReactionEnabled() {
+        return PreferenceManager.getDefaultSharedPreferences(activity)
+                .getBoolean(QUICK_REACTION, activity.getResources().getBoolean(R.bool.quick_reaction));
+    }
+
+    private static void cancelPendingMessageTap(final ViewHolder viewHolder) {
+        if (viewHolder.pendingMessageTap != null) {
+            if (viewHolder.pendingMessageTapView != null) {
+                viewHolder.pendingMessageTapView.removeCallbacks(viewHolder.pendingMessageTap);
+            }
+            viewHolder.pendingMessageTap = null;
+            viewHolder.pendingMessageTapView = null;
+        }
+    }
+
+    /**
+     * A single tap opens the message menu immediately as before; when a second tap arrives within
+     * the double-tap timeout the pending menu is cancelled and the default reaction is toggled
+     * instead. The check is done at click time so changing the setting applies to already bound rows.
+     */
+    private View.OnClickListener messageTapListener(final ViewHolder viewHolder,
+                                                    final Message message,
+                                                    final View.OnClickListener immediate) {
+        if (!isReactionAvailable(message)) {
+            return immediate;
+        }
+        return new View.OnClickListener() {
+            @Override
+            public void onClick(final View v) {
+                if (!quickReactionEnabled()) {
+                    cancelPendingMessageTap(viewHolder);
+                    immediate.onClick(v);
+                    return;
+                }
+                if (viewHolder.pendingMessageTap != null) {
+                    cancelPendingMessageTap(viewHolder);
+                    toggleReaction(message, quickReactionEmoji());
+                    return;
+                }
+                viewHolder.pendingMessageTapView = v;
+                viewHolder.pendingMessageTap = () -> {
+                    viewHolder.pendingMessageTap = null;
+                    viewHolder.pendingMessageTapView = null;
+                    if (v.isAttachedToWindow() && message.getUuid().equals(viewHolder.boundUuid)) {
+                        immediate.onClick(v);
+                    }
+                };
+                v.postDelayed(viewHolder.pendingMessageTap, ViewConfiguration.getDoubleTapTimeout());
+            }
+        };
     }
 
     private void openReactionPicker(final Message message) {
@@ -3080,6 +3146,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             }
         }
 
+        cancelPendingMessageTap(viewHolder);
         if (viewHolder.imageLinks == null && viewHolder.messageBody != null) {
             viewHolder.imageLinks = view.findViewById(R.id.image_link_previews);
         }
@@ -3284,13 +3351,13 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         resetClickListener(viewHolder.message_box, viewHolder.messageBody, viewHolder.codeBody);
 
-        final View.OnClickListener messageContextClickListener = v -> {
+        final View.OnClickListener messageContextClickListener = messageTapListener(viewHolder, message, v -> {
             if (mConversationFragment != null) {
                 mConversationFragment.showMessageContextMenu(v, message);
             } else if (MessageAdapter.this.mOnMessageBoxClickedListener != null) {
                 MessageAdapter.this.mOnMessageBoxClickedListener.onContactPictureClicked(message);
             }
-        };
+        });
         view.setOnClickListener(messageContextClickListener);
         viewHolder.message_box.setOnClickListener(messageContextClickListener);
 
@@ -3855,6 +3922,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         protected FlowLayout reactions;
         protected ImageButton reaction_button;
         protected FlowLayout quick_responses;
+        protected Runnable pendingMessageTap;
+        protected View pendingMessageTapView;
     }
 
     private boolean mentionsMe(final Message message) {
