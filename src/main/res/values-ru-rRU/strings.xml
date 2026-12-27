@@ -1532,6 +1532,7 @@
     <string name="pref_confirm_delete_attachment">Пропустить подтверждение удаления файлов из чатов</string>
     <string name="message_reaction">Отправить реакцию</string>
     <string name="pref_reactions">Реакции</string>
+    <string name="update_storage_permission_required">Нужно разрешение на доступ к хранилищу, чтобы сохранить обновление в Загрузки</string>
     <string name="pref_quick_reaction">Быстрая реакция</string>
     <string name="pref_quick_reaction_summary">Двойное нажатие на сообщение ставит или снимает реакцию по умолчанию</string>
     <string name="pref_quick_reaction_emoji">Реакция по умолчанию</string>

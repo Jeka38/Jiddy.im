@@ -1,5 +1,8 @@
 ### Changelog
 
+#### Version 1.0.22
+* download app updates into the public Downloads folder (`Download/jiddy-update.apk`) instead of private app storage, and remove old update files before downloading
+
 #### Version 1.0.21
 * double tap a message to set or remove a quick reaction; choose the default reaction and enable or disable quick reactions in Interface settings → Reactions
 * hide attachment links and file names in messages; file names are shown only for MP3 files, and a link repeated in the body no longer draws a duplicate image preview

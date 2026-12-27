@@ -1440,6 +1440,7 @@
     <string name="pref_confirm_delete_attachment">Skip Confirmation for file removal from chats</string>
     <string name="message_reaction">Send reaction</string>
     <string name="pref_reactions">Reactions</string>
+    <string name="update_storage_permission_required">Storage permission is required to save the update to Downloads</string>
     <string name="pref_quick_reaction">Quick reaction</string>
     <string name="pref_quick_reaction_summary">Double tap a message to add or remove the default reaction</string>
     <string name="pref_quick_reaction_emoji">Default reaction</string>

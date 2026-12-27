@@ -1,18 +1,29 @@
 package eu.siacs.conversations.ui;
 
+import android.Manifest;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
+import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.AsyncTask;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -54,8 +65,10 @@ import okhttp3.ResponseBody;
  * {@code Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES} first; the download starts on the next attempt,
  * once the permission is in place.
  *
- * <p>The APK goes to the private app directory (no storage permission needed) and any file left from
- * an earlier attempt is removed before the new one is written.
+ * <p>The APK goes to the public Downloads folder ({@code Download/jiddy-update.apk}); on Android 10+
+ * it is written through the MediaStore Downloads collection (no storage permission needed), on
+ * older versions it is a normal file in the public Downloads directory. Any file left from an
+ * earlier attempt is removed before the new one is written.
  */
 public class UpdaterActivity extends XmppActivity {
 
@@ -65,6 +78,7 @@ public class UpdaterActivity extends XmppActivity {
     public static final String EXTRA_CHANGELOG = "update_changelog";
 
     private static final String APK_NAME = "jiddy-update.apk";
+    private static final int REQUEST_UPDATE_STORAGE = 0x51a7;
 
     @Nullable
     private String downloadUrl;
@@ -79,6 +93,10 @@ public class UpdaterActivity extends XmppActivity {
     private DownloadTask downloadTask;
     /** True while the user is on the system screen that allows installs from this app. */
     private boolean waitingForInstallPermission;
+    @Nullable
+    private Uri downloadedApkUri;
+    @Nullable
+    private File downloadedApkFile;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -250,7 +268,30 @@ public class UpdaterActivity extends XmppActivity {
             requestInstallPermission();
             return;
         }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this,
+                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_UPDATE_STORAGE);
+            return;
+        }
         showProgressAndDownload();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(final int requestCode,
+                                           @NonNull final String[] permissions,
+                                           @NonNull final int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQUEST_UPDATE_STORAGE) {
+            return;
+        }
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startDownload();
+        } else {
+            ToastCompat.makeText(this, R.string.update_storage_permission_required, Toast.LENGTH_LONG).show();
+            finish();
+        }
     }
 
     /** Explains the platform setting and opens the system screen that toggles it. */
@@ -332,15 +373,103 @@ public class UpdaterActivity extends XmppActivity {
         progressDialog = null;
     }
 
-    private File updateFile() {
-        // "Update" under getFilesDir() is the directory file_paths.xml already exposes for an app
-        // update ("<files-path name=update path=Update/>"), so the FileProvider can hand the APK to
-        // the installer without a new path entry.
-        final File dir = new File(getFilesDir(), "Update");
-        if (!dir.exists() && !dir.mkdirs()) {
-            Log.d(Config.LOGTAG, "could not create the update directory");
+    /** Location used by older builds; clean it up so it does not keep an unused APK around. */
+    private File legacyUpdateFile() {
+        return new File(new File(getFilesDir(), "Update"), APK_NAME);
+    }
+
+    private File publicUpdateFile() {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), APK_NAME);
+    }
+
+    private void clearDownloadedUpdate() {
+        if (downloadedApkUri != null) {
+            try {
+                getContentResolver().delete(downloadedApkUri, null, null);
+            } catch (Exception e) {
+                Log.d(Config.LOGTAG, "could not remove partial update: " + e.getMessage());
+            }
+            downloadedApkUri = null;
         }
-        return new File(dir, APK_NAME);
+        if (downloadedApkFile != null) {
+            if (downloadedApkFile.exists() && !downloadedApkFile.delete()) {
+                Log.d(Config.LOGTAG, "could not remove partial update file");
+            }
+            downloadedApkFile = null;
+        }
+    }
+
+    private void deletePreviousPublicUpdate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            final File stale = publicUpdateFile();
+            if (stale.exists() && !stale.delete()) {
+                Log.d(Config.LOGTAG, "could not remove the previous update file");
+            }
+            return;
+        }
+        try (Cursor cursor = getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                new String[]{APK_NAME}, null)) {
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    final long id = cursor.getLong(0);
+                    final Uri uri = ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
+                    try {
+                        getContentResolver().delete(uri, null, null);
+                    } catch (Exception e) {
+                        Log.d(Config.LOGTAG, "could not remove previous update from Downloads: "
+                                + e.getMessage());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.d(Config.LOGTAG, "could not query previous update in Downloads: " + e.getMessage());
+        }
+    }
+
+    private OutputStream openUpdateOutputStream() throws IOException {
+        clearDownloadedUpdate();
+        deletePreviousPublicUpdate();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            final ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, APK_NAME);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            final Uri uri = getContentResolver().insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                throw new IOException("MediaStore rejected update file");
+            }
+            final OutputStream output = getContentResolver().openOutputStream(uri);
+            if (output == null) {
+                getContentResolver().delete(uri, null, null);
+                throw new IOException("could not open update file in Downloads");
+            }
+            downloadedApkUri = uri;
+            return output;
+        }
+        final File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        if (dir == null || (!dir.exists() && !dir.mkdirs())) {
+            throw new IOException("could not create Downloads directory");
+        }
+        final File file = new File(dir, APK_NAME);
+        downloadedApkFile = file;
+        return new FileOutputStream(file);
+    }
+
+    private void finishUpdateDownload() throws IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (downloadedApkUri == null) {
+                throw new IOException("missing update uri");
+            }
+            final ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            getContentResolver().update(downloadedApkUri, values, null, null);
+        }
     }
 
     /** Streams the APK into the private directory, then opens the installer. */
@@ -355,10 +484,10 @@ public class UpdaterActivity extends XmppActivity {
                 wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jiddy:update");
                 WakeLockHelper.acquire(wakeLock);
             }
-            // Drop a file left over from an earlier, interrupted attempt.
-            final File stale = updateFile();
-            if (stale.exists() && !stale.delete()) {
-                Log.d(Config.LOGTAG, "could not remove the previous update file");
+            // Drop an old private copy from a previous version of the updater.
+            final File legacy = legacyUpdateFile();
+            if (legacy.exists() && !legacy.delete()) {
+                Log.d(Config.LOGTAG, "could not remove the old update file");
             }
         }
 
@@ -417,7 +546,7 @@ public class UpdaterActivity extends XmppActivity {
                     final long total = contentLength > 0 ? contentLength : size;
                     publishProgress(0L, total);
                     input = body.byteStream();
-                    output = new FileOutputStream(updateFile());
+                    output = openUpdateOutputStream();
                     final byte[] buffer = new byte[8192];
                     long written = 0;
                     int read;
@@ -433,6 +562,10 @@ public class UpdaterActivity extends XmppActivity {
                     if (size > 0 && written != size) {
                         return "short file " + written + "/" + size;
                     }
+                    output.flush();
+                    output.close();
+                    output = null;
+                    finishUpdateDownload();
                 }
                 return null;
             } catch (final IOException | RuntimeException e) {
@@ -455,14 +588,17 @@ public class UpdaterActivity extends XmppActivity {
             }
             progressDialog = null;
             downloadTask = null;
-            if (isFinishing()) {
-                return;
-            }
             if (result != null) {
+                clearDownloadedUpdate();
                 Log.d(Config.LOGTAG, "update download failed: " + result);
-                updateFile().delete();
+                if (isFinishing()) {
+                    return;
+                }
                 ToastCompat.makeText(UpdaterActivity.this, R.string.download_failed_file_not_found, Toast.LENGTH_LONG).show();
                 finish();
+                return;
+            }
+            if (isFinishing()) {
                 return;
             }
             install();
@@ -471,22 +607,24 @@ public class UpdaterActivity extends XmppActivity {
         @Override
         protected void onCancelled() {
             WakeLockHelper.release(wakeLock);
-            updateFile().delete();
+            clearDownloadedUpdate();
         }
     }
 
-    /** Opens the downloaded APK in the system installer through the app's FileProvider. */
+    /** Opens the downloaded APK from Downloads in the system installer. */
     private void install() {
-        final File apk = updateFile();
-        if (!apk.exists()) {
-            finish();
-            return;
-        }
         final Uri uri;
-        try {
-            uri = FileBackend.getUriForFile(this, apk);
-        } catch (final SecurityException e) {
-            Log.d(Config.LOGTAG, "no permission to hand the update to the installer: " + e.getMessage());
+        if (downloadedApkUri != null) {
+            uri = downloadedApkUri;
+        } else if (downloadedApkFile != null && downloadedApkFile.exists()) {
+            try {
+                uri = FileBackend.getUriForFile(this, downloadedApkFile);
+            } catch (final SecurityException e) {
+                Log.d(Config.LOGTAG, "no permission to hand the update to the installer: " + e.getMessage());
+                finish();
+                return;
+            }
+        } else {
             finish();
             return;
         }
