@@ -962,6 +962,27 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
         } else if (isGeoUri()) {
             text.clear();
         }
+        final FileParams params = getFileParams();
+        final boolean attachment = isFileOrImage() || (params != null && params.url != null);
+        if (attachment) {
+            final String remaining = text.toString().trim();
+            if (!remaining.isEmpty()) {
+                final String attachmentUrl = params == null ? null : params.url;
+                final String attachmentName = params == null ? null : params.getName();
+                final String lowerRemaining = remaining.toLowerCase(Locale.ROOT);
+                final boolean singleUrl = (lowerRemaining.startsWith("http://")
+                        || lowerRemaining.startsWith("https://")
+                        || lowerRemaining.startsWith("aesgcm://"))
+                        && !remaining.contains("\n")
+                        && !remaining.contains(" ");
+                if ((attachmentUrl != null && remaining.equals(attachmentUrl.trim()))
+                        || (attachmentName != null && !attachmentName.isEmpty()
+                                && remaining.equals(attachmentName.trim()))
+                        || singleUrl) {
+                    text.clear();
+                }
+            }
+        }
     }
 
     public synchronized void setHtml(Element html) {
@@ -2133,6 +2154,35 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
     public boolean isFileOrImage() {
         return type == TYPE_FILE || type == TYPE_IMAGE || type == TYPE_PRIVATE_FILE;
+    }
+
+    /** True only for MP3 media; file names for other attachments are deliberately hidden in chat. */
+    public boolean isMp3File() {
+        final String mime = getMimeType();
+        if (mime != null) {
+            final String lower = mime.toLowerCase(Locale.ROOT);
+            if (lower.equals("audio/mpeg")
+                    || lower.equals("audio/mp3")
+                    || lower.equals("audio/x-mp3")
+                    || lower.equals("audio/mpeg3")) {
+                return true;
+            }
+        }
+        String name = null;
+        final FileParams params = getFileParams();
+        if (params != null) {
+            name = params.getName();
+        }
+        if (name == null || name.isEmpty()) {
+            name = relativeFilePath;
+        }
+        if ((name == null || name.isEmpty()) && params != null && params.url != null) {
+            final int slash = params.url.lastIndexOf('/');
+            if (slash >= 0 && slash + 1 < params.url.length()) {
+                name = params.url.substring(slash + 1);
+            }
+        }
+        return name != null && name.toLowerCase(Locale.ROOT).endsWith(".mp3");
     }
 
 

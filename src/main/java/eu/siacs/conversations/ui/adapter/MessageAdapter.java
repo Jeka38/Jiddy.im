@@ -142,6 +142,7 @@ import eu.siacs.conversations.services.NotificationService;
 import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.ConversationFragment;
 import eu.siacs.conversations.ui.ConversationsActivity;
+import eu.siacs.conversations.ui.MediaViewerActivity;
 import eu.siacs.conversations.ui.XmppActivity;
 import eu.siacs.conversations.ui.WhiteboardActivity;
 import eu.siacs.conversations.ui.text.DividerSpan;
@@ -162,6 +163,7 @@ import eu.siacs.conversations.utils.Emoticons;
 import eu.siacs.conversations.utils.GeoHelper;
 import eu.siacs.conversations.utils.LinkPreviewProbe;
 import eu.siacs.conversations.utils.MessageUtils;
+import eu.siacs.conversations.utils.MimeUtils;
 import eu.siacs.conversations.utils.RichPreview;
 import eu.siacs.conversations.utils.StylingHelper;
 import eu.siacs.conversations.utils.ThemeHelper;
@@ -2052,6 +2054,13 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     }
 
     private void setFileNameInBody(final ViewHolder viewHolder, final Message message, final boolean darkBackground, final int type) {
+        if (!message.isMp3File()) {
+            return;
+        }
+        final String visibleBody = message.getBody();
+        if (visibleBody != null && !visibleBody.trim().isEmpty()) {
+            return;
+        }
         final String fileName = getFileName(message);
         if (fileName == null || fileName.isEmpty()) {
             return;
@@ -2139,6 +2148,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     private void displayDownloadableMessage(ViewHolder viewHolder, final Message message, String text, final boolean darkBackground, final int type) {
         displayTextMessage(viewHolder, message, darkBackground, type);
+        if (viewHolder.imageLinks != null) clearImageLinks(viewHolder.imageLinks);
         setFileNameInBody(viewHolder, message, darkBackground, type);
         viewHolder.image.setVisibility(GONE);
         List<Element> thumbs = message.getFileParams() != null ? message.getFileParams().getThumbnails() : null;
@@ -2206,6 +2216,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     private void displayOpenableMessage(ViewHolder viewHolder, final Message message, final boolean darkBackground, final int type) {
         displayTextMessage(viewHolder, message, darkBackground, type);
+        if (viewHolder.imageLinks != null) clearImageLinks(viewHolder.imageLinks);
         setFileNameInBody(viewHolder, message, darkBackground, type);
         final DownloadableFile file = activity.xmppConnectionService.getFileBackend().getFile(message);
         if (file != null && !file.exists() && !message.isFileDeleted()) {
@@ -2400,6 +2411,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     private void displayAudioMessage(ViewHolder viewHolder, Message message, boolean darkBackground, final int type) {
         displayTextMessage(viewHolder, message, darkBackground, type);
+        if (viewHolder.imageLinks != null) clearImageLinks(viewHolder.imageLinks);
         final Resources res = activity.getResources();
         viewHolder.messageBody.setWidth((int) res.getDimension(R.dimen.audio_player_width));
         showImages(false, viewHolder);
@@ -2439,6 +2451,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     private void displayMediaPreviewMessage(ViewHolder viewHolder, final Message message, final boolean darkBackground, final int type) {
         displayTextMessage(viewHolder, message, darkBackground, type);
+        if (viewHolder.imageLinks != null) clearImageLinks(viewHolder.imageLinks);
         viewHolder.download_button.setVisibility(View.GONE);
         viewHolder.audioPlayer.setVisibility(View.GONE);
         viewHolder.richlinkview.setVisibility(View.GONE);
@@ -2567,11 +2580,35 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                                         final List<Message> members, final boolean darkBackground,
                                         final int type) {
         displayTextMessage(viewHolder, message, darkBackground, type);
+        // The group draws its own previews/players. A body that still carries an attachment URL
+        // must not add an inline link preview or a second picture next to the group tiles.
+        if (viewHolder.imageLinks != null) {
+            clearImageLinks(viewHolder.imageLinks);
+            viewHolder.imageLinks.setVisibility(GONE);
+        }
+        showImages(false, viewHolder);
+        clearPreviewImage(viewHolder);
         if (message.isGeoUri()) {
             viewHolder.messageBody.setVisibility(GONE);
             if (viewHolder.codeBody != null) viewHolder.codeBody.setVisibility(GONE);
+        } else {
+            final String visibleBody = message.getBody() == null ? "" : message.getBody().trim();
+            if (!visibleBody.isEmpty()) {
+                for (final Message member : members) {
+                    final Message.FileParams params = member.getFileParams();
+                    if (params == null) continue;
+                    final String memberUrl = params.url == null ? null : params.url.trim();
+                    final String memberName = params.getName() == null ? null : params.getName().trim();
+                    if ((memberUrl != null && visibleBody.equals(memberUrl))
+                            || (memberName != null && !memberName.isEmpty()
+                                    && visibleBody.equals(memberName))) {
+                        viewHolder.messageBody.setVisibility(GONE);
+                        if (viewHolder.codeBody != null) viewHolder.codeBody.setVisibility(GONE);
+                        break;
+                    }
+                }
+            }
         }
-        if (viewHolder.imageLinks != null) viewHolder.imageLinks.setVisibility(GONE);
         viewHolder.audioPlayer.setVisibility(GONE);
         viewHolder.richlinkview.setVisibility(GONE);
         viewHolder.transfer.setVisibility(GONE);
@@ -2648,18 +2685,25 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 preview.setScaleType(ImageView.ScaleType.CENTER);
                 preview.setImageResource(R.drawable.ic_attachment_black_24dp);
             }
-            String label = member.isGeoUri()
-                    ? activity.getString(R.string.location)
-                    : UIHelper.getFileDescriptionString(activity, member);
+            String label = "";
+            if (member.isGeoUri()) {
+                label = activity.getString(R.string.location);
+            } else if (member.isMp3File()) {
+                final String fileName = getFileName(member);
+                label = fileName != null ? fileName : UIHelper.getFileDescriptionString(activity, member);
+            }
             final Transferable transferable = member.getTransferable();
             if (transferable != null && member.fileIsTransferring()) {
                 progress.setVisibility(VISIBLE);
                 progress.setProgress(transferable.getProgress());
-                label = label + " " + transferable.getProgress() + "%";
+                final String percent = transferable.getProgress() + "%";
+                label = label.isEmpty() ? percent : label + " " + percent;
             } else if (member.getStatus() == Message.STATUS_SEND_FAILED) {
-                label = activity.getString(R.string.send_failed) + ": " + label;
+                final String failed = activity.getString(R.string.send_failed);
+                label = label.isEmpty() ? failed : failed + ": " + label;
             }
             name.setText(label);
+            name.setVisibility(label.isEmpty() ? GONE : VISIBLE);
             final GridLayout.LayoutParams params = new GridLayout.LayoutParams();
             params.width = tileWidth;
             params.height = WRAP_CONTENT;
@@ -3576,7 +3620,103 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 file = downloadFile;
             }
         }
-        ViewUtil.view(activity, file);
+        final String mime = message.getMimeType();
+        final boolean internalViewer = PreferenceManager.getDefaultSharedPreferences(activity)
+                .getBoolean("internal_media_viewer", activity.getResources().getBoolean(R.bool.internal_media_viewer));
+        if (!internalViewer || mime == null
+                || !(mime.startsWith("image/") || mime.startsWith("video/"))) {
+            ViewUtil.view(activity, file);
+            return;
+        }
+        openMediaGallery(message, file, mime);
+    }
+
+    private void openMediaGallery(final Message clicked, final DownloadableFile clickedFile, final String clickedMime) {
+        final XmppActivity hostActivity = activity;
+        final XmppConnectionService service = hostActivity.xmppConnectionService;
+        new Thread(() -> {
+            final ArrayList<Message> candidates = new ArrayList<>();
+            final HashSet<String> seen = new HashSet<>();
+            if (clicked.getConversation() instanceof Conversation) {
+                final Conversation conversation = (Conversation) clicked.getConversation();
+                try {
+                    for (final Message m : service.databaseBackend.getMediaMessages(conversation)) {
+                        if (m != null && seen.add(m.getUuid())) {
+                            candidates.add(m);
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.d(Config.LOGTAG, "unable to load media messages", e);
+                }
+                for (final Message m : conversation.getMessagesSnapshot()) {
+                    if (m != null && seen.add(m.getUuid())) {
+                        candidates.add(m);
+                    }
+                }
+            }
+            final ArrayList<String> uris = new ArrayList<>();
+            final ArrayList<String> mimes = new ArrayList<>();
+            int index = -1;
+            final FileBackend fileBackend = service.getFileBackend();
+            for (final Message candidate : candidates) {
+                if (candidate.getType() == Message.TYPE_STATUS
+                        || candidate.getType() == Message.TYPE_REACTION
+                        || candidate.getEncryption() == Message.ENCRYPTION_PGP
+                        || candidate.isRetracted()) {
+                    continue;
+                }
+                DownloadableFile local = fileBackend.getFile(candidate);
+                Uri uri = null;
+                if (local != null && local.exists()) {
+                    uri = Uri.fromFile(local);
+                } else if (candidate.getFileParams() != null
+                        && candidate.getFileParams().url != null
+                        && (candidate.getFileParams().url.startsWith("http://")
+                                || candidate.getFileParams().url.startsWith("https://"))) {
+                    uri = Uri.parse(candidate.getFileParams().url);
+                }
+                if (uri == null) {
+                    continue;
+                }
+                String mime = candidate.getMimeType();
+                if (mime == null) {
+                    mime = MimeUtils.guessMimeTypeFromUri(hostActivity, uri);
+                }
+                if (mime == null || !(mime.startsWith("image/") || mime.startsWith("video/"))) {
+                    continue;
+                }
+                if (candidate.getUuid().equals(clicked.getUuid())) {
+                    index = uris.size();
+                }
+                uris.add(uri.toString());
+                mimes.add(mime);
+            }
+            if (index < 0) {
+                final Uri uri = clickedFile != null && clickedFile.exists()
+                        ? Uri.fromFile(clickedFile)
+                        : (clicked.getFileParams() != null && clicked.getFileParams().url != null
+                                ? Uri.parse(clicked.getFileParams().url) : null);
+                if (uri != null) {
+                    index = uris.size();
+                    uris.add(uri.toString());
+                    mimes.add(clickedMime);
+                }
+            }
+            if (uris.isEmpty()) {
+                return;
+            }
+            final int startIndex = Math.max(0, index);
+            hostActivity.runOnUiThread(() -> {
+                if (hostActivity.isFinishing() || hostActivity.isDestroyed()) {
+                    return;
+                }
+                final Intent intent = new Intent(hostActivity, MediaViewerActivity.class);
+                intent.putStringArrayListExtra(MediaViewerActivity.EXTRA_URIS, uris);
+                intent.putStringArrayListExtra(MediaViewerActivity.EXTRA_MIMES, mimes);
+                intent.putExtra(MediaViewerActivity.EXTRA_INDEX, startIndex);
+                hostActivity.startActivity(intent);
+            });
+        }).start();
     }
 
     private void showLocation(Message message) {

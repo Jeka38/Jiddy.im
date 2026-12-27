@@ -76,8 +76,11 @@ public class AudioPlayer implements View.OnClickListener, MediaPlayer.OnCompleti
         return String.format(Locale.ENGLISH, "%d:%02d", ms / 60000, Math.min(Math.round((ms % 60000) / 1000f), 59));
     }
 
-    // show the original file name (SIMS <name> etc.); fall back to the on-disk name
+    // File names are shown only for MP3 attachments; other audio stays anonymous.
     private String resolveDisplayName(final Message message) {
+        if (message == null || !message.isMp3File()) {
+            return "";
+        }
         String name = null;
         if (messageAdapter != null) {
             try {

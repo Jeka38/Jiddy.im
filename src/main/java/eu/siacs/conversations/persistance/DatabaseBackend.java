@@ -1143,6 +1143,48 @@ public class DatabaseBackend extends SQLiteOpenHelper {
         return result;
     }
 
+    /**
+     * All file/image rows of a conversation that still carry an attachment (local path or
+     * remote file params), oldest first. Used by the media viewer to page through every
+     * attachment in the chat, including messages whose history page is not loaded.
+     */
+    public ArrayList<Message> getMediaMessages(Conversation conversation) {
+        final ArrayList<Message> list = new ArrayList<>();
+        final SQLiteDatabase db = this.getReadableDatabase();
+        final String[] selectionArgs = {
+                conversation.getUuid(),
+                "1",
+                String.valueOf(Message.TYPE_IMAGE),
+                String.valueOf(Message.TYPE_FILE),
+                String.valueOf(Message.TYPE_PRIVATE_FILE)
+        };
+        final Cursor cursor = db.rawQuery(
+                "SELECT * FROM " + Message.TABLENAME + " " +
+                        "LEFT JOIN monocles." + Message.TABLENAME +
+                        " USING (" + Message.UUID + ") " +
+                        "WHERE " + Message.CONVERSATION + "=? AND " +
+                        Message.DELETED + "<? AND " +
+                        Message.TYPE + " IN (?,?,?) AND (" +
+                        Message.RELATIVE_FILE_PATH + " IS NOT NULL OR " +
+                        "fileParams IS NOT NULL) " +
+                        "ORDER BY " + Message.TIME_SENT + " ASC",
+                selectionArgs
+        );
+        CursorUtils.upgradeCursorWindowSize(cursor);
+        try {
+            while (cursor.moveToNext()) {
+                try {
+                    list.add(Message.fromCursor(cursor, conversation));
+                } catch (Exception e) {
+                    Log.e(Config.LOGTAG, "unable to restore media message", e);
+                }
+            }
+        } finally {
+            cursor.close();
+        }
+        return list;
+    }
+
     public ArrayList<Message> getMessages(Conversation conversation, int limit, long timestamp) {
         ArrayList<Message> list = new ArrayList<>();
         SQLiteDatabase db = this.getReadableDatabase();

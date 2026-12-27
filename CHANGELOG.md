@@ -1,6 +1,8 @@
 ### Changelog
 
 #### Version 1.0.21
+* hide attachment links and file names in messages; file names are shown only for MP3 files, and a link repeated in the body no longer draws a duplicate image preview
+* swipe through all image and video attachments of a chat in the internal viewer
 * register directly on the first suggested server: Monocles defaults are gone, providers are listed before manual entry, and XEP-0077 captcha forms can be completed to create the account and log in
 * send several attachments as one XMPP message with a caption (including in OMEMO chats), show them in one grouped bubble with image tiles and built-in players for audio files, and remove the empty gap between messages caused by grouped attachment rows
 * the manual "Check for update" action reports whether the installed version is current, and says so when updates are managed by the app store

@@ -23,9 +23,9 @@ import android.preference.PreferenceManager;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.util.Log;
 import android.util.Rational;
-import android.view.GestureDetector;
-import android.view.MotionEvent;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 
@@ -47,8 +47,18 @@ import com.leinardi.android.speeddial.SpeedDialActionItem;
 
 import java.io.File;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+
+import android.util.SparseArray;
+
+import androidx.viewpager.widget.PagerAdapter;
+import androidx.viewpager.widget.ViewPager;
+
+import com.github.chrisbanes.photoview.PhotoView;
+import com.google.android.exoplayer2.ui.StyledPlayerView;
 
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
@@ -62,6 +72,10 @@ import me.drakeet.support.toast.ToastCompat;
 
 public class MediaViewerActivity extends XmppActivity implements AudioManager.OnAudioFocusChangeListener {
 
+    public static final String EXTRA_URIS = "media_uris";
+    public static final String EXTRA_MIMES = "media_mimes";
+    public static final String EXTRA_INDEX = "media_index";
+
     Integer oldOrientation;
     ExoPlayer player;
     Uri mFileUri;
@@ -73,7 +87,92 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
     boolean isImage = false;
     boolean isVideo = false;
     private ActivityMediaViewerBinding binding;
-    private GestureDetector gestureDetector;
+    private final List<ViewerItem> items = new ArrayList<>();
+    private final SparseArray<MediaPage> pages = new SparseArray<>();
+    private int currentIndex = 0;
+    private boolean viewerInitialized = false;
+    private MediaPagerAdapter pagerAdapter;
+    private StyledPlayerView currentVideoView;
+
+    private static class ViewerItem {
+        final Uri uri;
+        final String mime;
+
+        ViewerItem(final Uri uri, final String mime) {
+            this.uri = uri;
+            this.mime = mime;
+        }
+
+        boolean isVideo() {
+            return mime != null && mime.toLowerCase(Locale.ROOT).startsWith("video/");
+        }
+
+        File localFile() {
+            if (uri == null) {
+                return null;
+            }
+            final String scheme = uri.getScheme();
+            if (scheme == null || "file".equalsIgnoreCase(scheme)) {
+                return new File(uri.getPath());
+            }
+            return null;
+        }
+    }
+
+    private static class MediaPage {
+        final View root;
+        final PhotoView image;
+        final StyledPlayerView video;
+
+        MediaPage(final View root) {
+            this.root = root;
+            this.image = root.findViewById(R.id.page_image);
+            this.video = root.findViewById(R.id.page_video);
+        }
+    }
+
+    private class MediaPagerAdapter extends PagerAdapter {
+        @Override
+        public int getCount() {
+            return items.size();
+        }
+
+        @Override
+        public boolean isViewFromObject(final View view, final Object object) {
+            return view == object;
+        }
+
+        @Override
+        public Object instantiateItem(final ViewGroup container, final int position) {
+            final View root = LayoutInflater.from(MediaViewerActivity.this)
+                    .inflate(R.layout.media_viewer_page, container, false);
+            final MediaPage page = new MediaPage(root);
+            final ViewerItem item = items.get(position);
+            if (item.isVideo()) {
+                page.image.setVisibility(View.GONE);
+                page.video.setVisibility(View.VISIBLE);
+            } else {
+                page.video.setVisibility(View.GONE);
+                page.image.setVisibility(View.VISIBLE);
+                page.image.setOnPhotoTapListener((view, motionEvent, listener) -> toggleFAB());
+                Glide.with(MediaViewerActivity.this).load(item.uri).into(page.image);
+            }
+            pages.put(position, page);
+            container.addView(root);
+            return root;
+        }
+
+        @Override
+        public void destroyItem(final ViewGroup container, final int position, final Object object) {
+            container.removeView((View) object);
+            pages.remove(position);
+        }
+
+        @Override
+        public int getItemPosition(final Object object) {
+            return POSITION_NONE;
+        }
+    }
 
     public static String getMimeType(String path) {
         try {
@@ -95,21 +194,6 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         this.binding = DataBindingUtil.setContentView(this, R.layout.activity_media_viewer);
         this.mTheme = findTheme();
         setTheme(this.mTheme);
-        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-
-            @Override
-            public boolean onDown(MotionEvent e) {
-                if (isImage) {
-                    if (binding.speedDial.isShown()) {
-                        hideFAB();
-                    } else {
-                        showFAB();
-                    }
-                }
-                return super.onDown(e);
-            }
-        });
-
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null && actionBar.isShowing()) {
             actionBar.hide();
@@ -150,8 +234,23 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
         builder.setTitle(R.string.delete_file_dialog);
         builder.setMessage(R.string.delete_file_dialog_msg);
         builder.setPositiveButton(R.string.confirm, (dialog, which) -> {
-            if (this.xmppConnectionService.getFileBackend().deleteFile(mFile)) {
-                finish();
+            if (mFile != null && this.xmppConnectionService.getFileBackend().deleteFile(mFile)) {
+                releasePlayerForPageChange();
+                currentVideoView = null;
+                items.remove(currentIndex);
+                pages.clear();
+                if (items.isEmpty()) {
+                    finish();
+                    return;
+                }
+                if (currentIndex >= items.size()) {
+                    currentIndex = items.size() - 1;
+                }
+                if (pagerAdapter != null) {
+                    pagerAdapter.notifyDataSetChanged();
+                    binding.mediaPager.setCurrentItem(currentIndex, false);
+                    binding.mediaPager.post(() -> onMediaPageSelected(currentIndex));
+                }
             }
         });
         builder.create().show();
@@ -197,146 +296,182 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
     @Override
     protected void onStart() {
         super.onStart();
-        Intent intent = getIntent();
-        if (intent != null) {
-            if (intent.hasExtra("image")) {
-                mFileUri = intent.getParcelableExtra("image");
-                if (mFileUri != null) {
-                    String scheme = mFileUri.getScheme();
-                    if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-                        mFile = null;
-                        isImage = true;
-                        DisplayImage(null, mFileUri);
-                    } else {
-                        mFile = new File(mFileUri.getPath());
-                        if (mFile.exists() && mFile.length() > 0) {
-                            try {
-                                isImage = true;
-                                DisplayImage(mFile, mFileUri);
-                            } catch (Exception e) {
-                                isImage = false;
-                                Log.d(Config.LOGTAG, "Illegal exeption :" + e);
-                                ToastCompat.makeText(MediaViewerActivity.this, getString(R.string.error_file_corrupt), ToastCompat.LENGTH_SHORT).show();
-                                finish();
-                            }
-                        } else {
-                            ToastCompat.makeText(MediaViewerActivity.this, FileAccessDiagnostics.getMessage(MediaViewerActivity.this, mFile), ToastCompat.LENGTH_SHORT).show();
+        if (!viewerInitialized) {
+            final Intent intent = getIntent();
+            if (intent != null) {
+                loadMediaItems(intent);
+                if (!items.isEmpty()) {
+                    viewerInitialized = true;
+                    pagerAdapter = new MediaPagerAdapter();
+                    binding.mediaPager.setAdapter(pagerAdapter);
+                    binding.mediaPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
+                        @Override
+                        public void onPageSelected(final int position) {
+                            onMediaPageSelected(position);
                         }
-                    }
+                    });
+                    currentIndex = Math.max(0, Math.min(currentIndex, items.size() - 1));
+                    binding.mediaPager.setCurrentItem(currentIndex, false);
+                    binding.mediaPager.post(() -> onMediaPageSelected(binding.mediaPager.getCurrentItem()));
+                    return;
                 }
-            } else if (intent.hasExtra("video")) {
-                mFileUri = intent.getParcelableExtra("video");
-                if (mFileUri != null) {
-                    String scheme = mFileUri.getScheme();
-                    if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-                        mFile = null;
-                        isVideo = true;
-                        DisplayVideo(mFileUri);
-                    } else {
-                        mFile = new File(mFileUri.getPath());
-                        if (mFile.exists() && mFile.length() > 0) {
-                            try {
-                                isVideo = true;
-                                DisplayVideo(mFileUri);
-                            } catch (Exception e) {
-                                isVideo = false;
-                                Log.d(Config.LOGTAG, "Illegal exeption :" + e);
-                                ToastCompat.makeText(MediaViewerActivity.this, getString(R.string.error_file_corrupt), ToastCompat.LENGTH_SHORT).show();
-                                finish();
-                            }
-                        } else {
-                            ToastCompat.makeText(MediaViewerActivity.this, FileAccessDiagnostics.getMessage(MediaViewerActivity.this, mFile), ToastCompat.LENGTH_SHORT).show();
-                        }
+            }
+            finish();
+        } else if (isVideo && player == null && currentIndex < items.size()) {
+            binding.mediaPager.post(() -> onMediaPageSelected(currentIndex));
+        }
+    }
+
+    private void loadMediaItems(final Intent intent) {
+        items.clear();
+        currentIndex = 0;
+        final ArrayList<String> uris = intent.getStringArrayListExtra(EXTRA_URIS);
+        final ArrayList<String> mimes = intent.getStringArrayListExtra(EXTRA_MIMES);
+        if (uris != null) {
+            for (int i = 0; i < uris.size(); i++) {
+                final String raw = uris.get(i);
+                if (raw == null || raw.isEmpty()) {
+                    continue;
+                }
+                final Uri uri = Uri.parse(raw);
+                String mime = mimes != null && i < mimes.size() ? mimes.get(i) : null;
+                if (mime == null || mime.isEmpty()) {
+                    mime = MimeUtils.guessMimeTypeFromUri(this, uri);
+                }
+                if (mime == null || mime.isEmpty()) {
+                    mime = "image/*";
+                }
+                final ViewerItem item = new ViewerItem(uri, mime);
+                final File local = item.localFile();
+                if (local != null && (!local.exists() || local.length() <= 0)) {
+                    continue;
+                }
+                items.add(item);
+            }
+            currentIndex = intent.getIntExtra(EXTRA_INDEX, 0);
+        } else if (intent.hasExtra("image")) {
+            final Uri uri = intent.getParcelableExtra("image");
+            if (uri != null) {
+                String mime = MimeUtils.guessMimeTypeFromUri(this, uri);
+                items.add(new ViewerItem(uri, mime != null ? mime : "image/*"));
+            }
+        } else if (intent.hasExtra("video")) {
+            final Uri uri = intent.getParcelableExtra("video");
+            if (uri != null) {
+                String mime = MimeUtils.guessMimeTypeFromUri(this, uri);
+                items.add(new ViewerItem(uri, mime != null && mime.startsWith("video/") ? mime : "video/*"));
+            }
+        }
+    }
+
+    private void onMediaPageSelected(final int position) {
+        if (!viewerInitialized || position < 0 || position >= items.size()) {
+            return;
+        }
+        currentIndex = position;
+        final ViewerItem item = items.get(position);
+        mFileUri = item.uri;
+        mFile = item.localFile();
+        isVideo = item.isVideo();
+        isImage = !isVideo;
+        releasePlayerForPageChange();
+        currentVideoView = null;
+        if (isVideo) {
+            final MediaPage page = pages.get(position);
+            if (page == null) {
+                binding.mediaPager.post(() -> {
+                    if (currentIndex == position) onMediaPageSelected(position);
+                });
+                return;
+            }
+            page.image.setVisibility(View.GONE);
+            page.video.setVisibility(View.VISIBLE);
+            currentVideoView = page.video;
+            DisplayVideo(item.uri, page.video, position);
+        } else {
+            final MediaPage page = pages.get(position);
+            if (page != null) {
+                page.video.setVisibility(View.GONE);
+                page.image.setVisibility(View.VISIBLE);
+            }
+            if (mFile != null && mFile.exists() && mFile.length() > 0) {
+                final BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(mFile.getAbsolutePath(), options);
+                height = options.outHeight;
+                width = options.outWidth;
+                if (width > 0 && height > 0) {
+                    aspect = new Rational(width, height);
+                    rotation = getRotation(Uri.fromFile(mFile));
+                    if (useAutoRotateScreen()) {
+                        rotateScreen(width, height, rotation);
                     }
                 }
             }
         }
+        setupSpeedDial();
+    }
+
+    private void setupSpeedDial() {
+        binding.speedDial.clearActionItems();
         if (isDeletableFile(mFile)) {
             binding.speedDial.addActionItem(new SpeedDialActionItem.Builder(R.id.action_delete, R.drawable.ic_delete_white_24dp)
                     .setLabel(R.string.action_delete)
                     .setFabImageTintColor(ContextCompat.getColor(this, R.color.white))
-                    .create()
-            );
+                    .create());
         }
         binding.speedDial.addActionItem(new SpeedDialActionItem.Builder(R.id.action_open, R.drawable.ic_open_in_new_white_24dp)
                 .setLabel(R.string.open_with)
                 .setFabImageTintColor(ContextCompat.getColor(this, R.color.white))
-                .create()
-        );
+                .create());
         binding.speedDial.addActionItem(new SpeedDialActionItem.Builder(R.id.action_share, R.drawable.ic_share_white_24dp)
                 .setLabel(R.string.share)
                 .setFabImageTintColor(ContextCompat.getColor(this, R.color.white))
-                .create()
-        );
-
-        if (isDeletableFile(mFile)) {
-            binding.speedDial.setOnActionSelectedListener(actionItem -> {
-                switch (actionItem.getId()) {
-                    case R.id.action_share:
-                        share();
-                        break;
-                    case R.id.action_open:
-                        open();
-                        break;
-                    case R.id.action_delete:
-                        deleteFile();
-                        break;
-                    default:
-                        return false;
-                }
-                return false;
-            });
-        } else {
-            binding.speedDial.setOnActionSelectedListener(actionItem -> {
-                switch (actionItem.getId()) {
-                    case R.id.action_share:
-                        share();
-                        break;
-                    case R.id.action_open:
-                        open();
-                        break;
-                    default:
-                        return false;
-                }
-                return false;
-            });
-        }
+                .create());
+        binding.speedDial.setOnActionSelectedListener(actionItem -> {
+            switch (actionItem.getId()) {
+                case R.id.action_share:
+                    share();
+                    break;
+                case R.id.action_open:
+                    open();
+                    break;
+                case R.id.action_delete:
+                    deleteFile();
+                    break;
+                default:
+                    return false;
+            }
+            return false;
+        });
         binding.speedDial.getMainFab().setSupportImageTintList(ColorStateList.valueOf(getResources().getColor(R.color.realwhite)));
     }
 
-    private void DisplayImage(final File file, final Uri uri) {
-        if (file != null) {
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(new File(file.getPath()).getAbsolutePath(), options);
-            height = options.outHeight;
-            width = options.outWidth;
-            aspect = new Rational(width, height);
-            rotation = getRotation(Uri.parse("file://" + file.getAbsolutePath()));
-            Log.d(Config.LOGTAG, "Image height: " + height + ", width: " + width + ", rotation: " + rotation + " aspect: " + aspect);
-            if (useAutoRotateScreen()) {
-                rotateScreen(width, height, rotation);
-            }
-        }
-        try {
-            binding.messageImageView.setVisibility(View.VISIBLE);
-            Glide.with(this).load(uri).into(binding.messageImageView);
-            binding.messageImageView.setOnPhotoTapListener((view, motionEvent, listener) -> {
-                if (isImage) {
-                    if (binding.speedDial.isShown()) {
-                        hideFAB();
-                    } else {
-                        showFAB();
-                    }
-                }
-            });
-        } catch (Exception e) {
-            ToastCompat.makeText(this, getString(R.string.error_file_corrupt), ToastCompat.LENGTH_LONG).show();
-            e.printStackTrace();
+    private void toggleFAB() {
+        if (binding.speedDial.isShown()) {
+            hideFAB();
+        } else {
+            showFAB();
         }
     }
 
-    private void DisplayVideo(final Uri uri) {
+    private void releasePlayerForPageChange() {
+        if (player != null) {
+            try {
+                if (isPlaying()) {
+                    player.stop();
+                }
+            } catch (Exception ignored) {
+            }
+            if (currentVideoView != null) {
+                currentVideoView.setPlayer(null);
+            }
+            player.release();
+            player = null;
+        }
+    }
+
+    private void DisplayVideo(final Uri uri, final StyledPlayerView videoView, final int position) {
         new Thread(() -> {
             int videoHeight = 0;
             int videoWidth = 0;
@@ -379,6 +514,9 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
             final int finalWidth = videoWidth;
             final int finalRotation = videoRotation;
             runOnUiThread(() -> {
+                if (currentIndex != position || currentVideoView != videoView) {
+                    return;
+                }
                 height = finalHeight;
                 width = finalWidth;
                 rotation = finalRotation;
@@ -388,14 +526,17 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
                         rotateScreen(width, height, rotation);
                     }
                 }
-                initializePlayer(uri);
+                initializePlayer(uri, videoView);
             });
         }).start();
     }
 
-    private void initializePlayer(final Uri uri) {
+    private void initializePlayer(final Uri uri, final StyledPlayerView videoView) {
         try {
-            binding.messageVideoView.setVisibility(View.VISIBLE);
+            if (currentVideoView != videoView) {
+                return;
+            }
+            videoView.setVisibility(View.VISIBLE);
             player = new ExoPlayer.Builder(this).build();
             player.addListener(new Player.Listener() {
                 @Override
@@ -418,7 +559,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
                 }
             });
             player.setRepeatMode(Player.REPEAT_MODE_OFF);
-            binding.messageVideoView.setPlayer(player);
+            videoView.setPlayer(player);
             player.setMediaItem(MediaItem.fromUri(uri));
             player.prepare();
             player.setPlayWhenReady(true);
@@ -438,7 +579,9 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
     @RequiresApi(api = Build.VERSION_CODES.N)
     private void PIPVideo() {
         try {
-            binding.messageVideoView.hideController();
+            if (currentVideoView != null) {
+                currentVideoView.hideController();
+            }
             binding.speedDial.setVisibility(View.GONE);
             if (supportsPIP()) {
                 if (Compatibility.runsTwentySix()) {
@@ -554,7 +697,12 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
             if (isPlaying()) {
                 player.stop();
             }
+            if (currentVideoView != null) {
+                currentVideoView.setPlayer(null);
+            }
             player.release();
+            player = null;
+            currentVideoView = null;
             if (Compatibility.runsTwentyFour() && isInPictureInPictureMode()) {
                 hideFAB();
             } else {

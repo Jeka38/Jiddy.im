@@ -1209,6 +1209,13 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
         }
     }
 
+    /** Snapshot of the messages currently loaded in this conversation, in display order. */
+    public List<Message> getMessagesSnapshot() {
+        synchronized (this.messages) {
+            return new ArrayList<>(this.messages);
+        }
+    }
+
     public void populateWithMessages(final List<Message> messages, XmppConnectionService xmppConnectionService) {
         synchronized (this.messages) {
             messages.clear();
