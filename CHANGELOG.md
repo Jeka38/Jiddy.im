@@ -1,6 +1,7 @@
 ### Changelog
 
 #### Version 1.0.23
+* keep the chat scrollbar thumb size stable while scrolling; it now shrinks proportionally to the number of messages in the chat
 * version bump
 
 #### Version 1.0.22
