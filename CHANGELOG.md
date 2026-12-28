@@ -1,5 +1,8 @@
 ### Changelog
 
+#### Version 1.0.24
+* version bump
+
 #### Version 1.0.23
 * keep the chat scrollbar thumb size stable while scrolling; it now shrinks proportionally to the number of messages in the chat
 * show the “no more messages on the server” notice at most once per conversation and not for background archive requests, and stop repeated load-more requests for the same history position
