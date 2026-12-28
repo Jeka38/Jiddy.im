@@ -61,6 +61,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.ArrayAdapter;
@@ -2937,9 +2938,17 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
                 @Override
                 public void informUser(final int resId) {
-                    if (activity != null) {
-                        activity.runOnUiThread(() -> ToastCompat.makeText(activity, resId, ToastCompat.LENGTH_LONG).show());
+                    final Activity currentActivity = activity;
+                    if (currentActivity == null) {
+                        return;
                     }
+                    currentActivity.runOnUiThread(() -> {
+                        if (resId == R.string.no_more_history_on_server
+                                && !conversation.claimNoMoreHistoryOnServerNotice()) {
+                            return;
+                        }
+                        ToastCompat.makeText(currentActivity, resId, ToastCompat.LENGTH_LONG).show();
+                    });
                 }
             });
             ToastCompat.makeText(activity, R.string.fetching_history_from_server, ToastCompat.LENGTH_LONG).show();
@@ -3582,10 +3591,53 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         if (type == SENT) {
             setBubbleBackgroundColor(viewHolder.message_box, type, message.isPrivateMessage(), isInValidSession, message);
         }
+        positionAttachmentCaption(viewHolder, message, groupedAttachments);
         displayStatus(viewHolder, message, type, darkBackground);
         bindReactions(viewHolder, message, type);
         bindQuickResponses(viewHolder, message, position);
         return view;
+    }
+
+    /**
+     * For attachment messages the caption/description belongs under the media, not above it.
+     * The bubble is a vertical LinearLayout, so move the active body TextView just before the
+     * XEP-0385 description slot (which itself sits after all attachment views), and restore its
+     * original place when the row is recycled for a plain text message.
+     */
+    private void positionAttachmentCaption(final ViewHolder viewHolder, final Message message,
+                                           final boolean groupedAttachments) {
+        final TextView body = viewHolder.messageBody;
+        if (body == null) {
+            return;
+        }
+        final ViewParent parentView = body.getParent();
+        if (!(parentView instanceof ViewGroup)) {
+            return;
+        }
+        final ViewGroup parent = (ViewGroup) parentView;
+        if (viewHolder.messageBodyDefaultIndex < 0) {
+            viewHolder.messageBodyDefaultIndex = parent.indexOfChild(body);
+        }
+        final boolean attachment = groupedAttachments || message.isFileOrImage();
+        if (attachment) {
+            final TextView description = viewHolder.fileDescription;
+            if (description != null && description.getParent() == parent) {
+                final int descriptionIndex = parent.indexOfChild(description);
+                if (parent.indexOfChild(body) != descriptionIndex - 1) {
+                    parent.removeView(body);
+                    parent.addView(body, parent.indexOfChild(description));
+                }
+            } else if (parent.indexOfChild(body) != parent.getChildCount() - 1) {
+                parent.removeView(body);
+                parent.addView(body);
+            }
+            return;
+        }
+        if (parent.indexOfChild(body) != viewHolder.messageBodyDefaultIndex) {
+            parent.removeView(body);
+            parent.addView(body, Math.max(0,
+                    Math.min(viewHolder.messageBodyDefaultIndex, parent.getChildCount())));
+        }
     }
 
     private static class markFileExistingFinisher implements Runnable {
@@ -3905,6 +3957,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         //        protected TextView inReplyTo;
 //        protected LinearLayout inReplyToBox;
         protected TextView messageBody;
+        protected int messageBodyDefaultIndex = -1;
         /** The scrollable text view used for a message with a code block. */
         protected TextView codeBody;
         protected TextView fileDescription;

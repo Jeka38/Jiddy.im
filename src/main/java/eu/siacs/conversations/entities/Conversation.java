@@ -313,14 +313,11 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
     }
 
     /**
-     * In a 1:1 chat "no more messages on the server" is worth showing once per conversation;
-     * repeated archive-end requests would otherwise toast it on every scroll/tap. Rooms keep
-     * the previous behaviour.
+     * The "no more messages on the server" toast is shown at most once per conversation while
+     * the same Conversation instance is alive. It is claimed by the UI that actually displays the
+     * toast, so a background archive query (opening an empty chat, catchup, MDS) never consumes it.
      */
     public boolean claimNoMoreHistoryOnServerNotice() {
-        if (mode == MODE_MULTI) {
-            return true;
-        }
         return noMoreHistoryOnServerNotified.compareAndSet(false, true);
     }
 

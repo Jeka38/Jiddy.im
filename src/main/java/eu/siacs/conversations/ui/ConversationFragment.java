@@ -505,9 +505,8 @@ public class ConversationFragment extends XmppFragment
                                     if (messageLoaderToast != null) {
                                         messageLoaderToast.cancel();
                                     }
-                                    if (c == 0) {
-                                        clearLoadMoreGuard();
-                                    }
+                                    // Do not reset the guard here: an empty page must not retry the
+                                    // same oldest-message anchor in a loop.
                                     conversation.messagesLoaded.set(true);
                                 }
                             });
@@ -523,7 +522,10 @@ public class ConversationFragment extends XmppFragment
                                 if (ConversationFragment.this.conversation != conversation) {
                                     return;
                                 }
-                                clearLoadMoreGuard();
+                                if (resId == R.string.no_more_history_on_server
+                                        && !conversation.claimNoMoreHistoryOnServerNotice()) {
+                                    return;
+                                }
                                 messageLoaderToast = ToastCompat.makeText(view.getContext(), resId, ToastCompat.LENGTH_LONG);
                                 messageLoaderToast.show();
                             });
